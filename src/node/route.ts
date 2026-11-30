@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { StorageError, StorageTooLargeError, type StorageErrorCode } from "../errors.ts";
 import { isKey, MAX_VALUE_BYTES } from "../keys.ts";
-import { BYTES_TYPE, ROUTE_PREFIX, STATUS_FOR } from "../protocol.ts";
+import { BYTES_TYPE, REQUEST_HEADER, ROUTE_PREFIX, STATUS_FOR } from "../protocol.ts";
 import { Queue } from "../queue.ts";
 import { FileAdapter, fileError } from "./fileStore.ts";
 
@@ -13,10 +13,11 @@ import { FileAdapter, fileError } from "./fileStore.ts";
  * game's folder.
  *
  * Every request is checked before anything is read: the scheme, the host, the
- * `Origin` header (which must name the same host, and must be there on every
- * request that changes something), `Sec-Fetch-Site` when present, the method,
- * the path, the key, the query and, for a write, the type and the size. A
- * body larger than `maxBytes` is refused before it is read in full.
+ * `REQUEST_HEADER` (which only the page's own scripts can send: see
+ * `protocol.ts`), the `Origin` header and `Sec-Fetch-Site` when a browser sent
+ * them, the origin the shell vouches for when it can tell, the method, the
+ * path, the key, the query and, for a write, the type and the size. A body
+ * larger than `maxBytes` is refused before it is read in full.
  *
  * Requests for one host run one at a time, in order, whichever window sends
  * them.
@@ -187,8 +188,7 @@ export function storageRoute(options: StorageRouteOptions): StorageRoute {
       if (from.origin !== undefined && from.origin !== null && from.origin !== own) return forbidden();
       const site = request.headers.get("Sec-Fetch-Site");
       if (site !== null && site !== "same-origin") return forbidden();
-      const changes = request.method !== "GET" && request.method !== "HEAD";
-      if (changes && origin !== own && from.origin !== own) return forbidden();
+      if (request.headers.get(REQUEST_HEADER) !== "1") return forbidden();
       const rest = url.pathname.slice(ROUTE_PREFIX.length);
       if (rest.includes("%") || url.hash) return refuse("key");
       return queueFor(host).add(null, async () => {

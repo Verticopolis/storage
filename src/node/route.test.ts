@@ -10,17 +10,23 @@ afterAll(() => rm(root, { recursive: true, force: true }));
 
 const own = "app://game";
 const route = storageRoute({ root, hosts: ["game", "other"], maxBytes: 1024 });
+const ours = { "X-Storage-Request": "1" };
 const url = (path: string, host = "game") => `app://${host}/api/storage/v1/${path}`;
 
-function send(path: string, init: RequestInit & { origin?: string | null; site?: string } = {}, host?: string) {
+function send(
+  path: string,
+  init: RequestInit & { origin?: string | null; site?: string; bare?: boolean } = {},
+  host?: string,
+) {
   const headers = new Headers(init.headers);
+  if (!init.bare) headers.set("X-Storage-Request", "1");
   const origin = init.origin === undefined ? own : init.origin;
   if (origin !== null) headers.set("Origin", origin);
   if (init.site) headers.set("Sec-Fetch-Site", init.site);
   return route.handle(new Request(url(path, host), { ...init, headers, duplex: "half" } as RequestInit));
 }
 
-const put = (key: string, body: BodyInit, extra: RequestInit & { origin?: string | null } = {}) =>
+const put = (key: string, body: BodyInit, extra: RequestInit & { origin?: string | null; bare?: boolean } = {}) =>
   send(`value/${key}?rotate=1`, {
     method: "PUT",
     headers: { "Content-Type": "application/octet-stream" },
@@ -49,26 +55,35 @@ describe("storage route", () => {
     expect((await send("backup/slot", { origin: null }))?.status).toBe(404);
   });
 
-  it("lets a read omit Origin, the way a same-origin GET does, but never a change", async () => {
+  it("works with no Origin, Sec-Fetch-Site or referrer, the way Electron passes a request", async () => {
     expect((await send("keys", { origin: null }))?.status).toBe(200);
-    expect((await put("slot", new Uint8Array([1]), { origin: null }))?.status).toBe(403);
-    expect((await send("value/slot", { method: "DELETE", origin: null }))?.status).toBe(403);
-    expect((await send("aside/slot?at=1", { method: "POST", origin: null }))?.status).toBe(403);
+    expect((await put("slot", new Uint8Array([1]), { origin: null }))?.status).toBe(204);
+    expect((await send("aside/slot?at=1", { method: "POST", origin: null }))?.status).toBe(204);
+    expect((await send("value/slot", { method: "DELETE", origin: null }))?.status).toBe(204);
+    const unsure = new Request(url("keys"), { headers: ours });
+    expect((await route.handle(unsure, { origin: null }))?.status).toBe(200);
   });
 
-  it("accepts a change whose origin the shell vouches for instead of the header", async () => {
-    const request = new Request(url("value/vouched"), { method: "DELETE" });
-    expect((await route.handle(request, { origin: own }))?.status).toBe(204);
+  it("refuses every request without the request header, a read included", async () => {
+    await put("kept", new Uint8Array([1]));
+    expect((await send("keys", { bare: true }))?.status).toBe(403);
+    expect((await send("value/kept", { bare: true, origin: null }))?.status).toBe(403);
+    expect((await send("restore/kept?at=1", { method: "POST", bare: true }))?.status).toBe(403);
+    expect((await send("value/kept", { method: "DELETE", bare: true }))?.status).toBe(403);
     expect(
-      (await route.handle(new Request(url("value/vouched"), { method: "DELETE" }), { origin: null }))?.status,
+      (await put("kept", new Uint8Array([2]), { headers: { "Content-Type": "application/octet-stream" }, bare: true }))
+        ?.status,
     ).toBe(403);
+    expect((await send("value/kept", { headers: { "X-Storage-Request": "true" }, bare: true }))?.status).toBe(403);
+    expect((await send("value/kept", { method: "OPTIONS" }))?.status).toBe(405);
+    expect(new Uint8Array(await ((await send("value/kept")) as Response).arrayBuffer())).toEqual(new Uint8Array([1]));
   });
 
   it("refuses another origin, in the header or from the shell, even for a read", async () => {
     expect((await send("keys", { origin: "app://other" }))?.status).toBe(403);
     expect((await send("keys", { origin: "https://evil.example" }))?.status).toBe(403);
     expect((await send("keys", { origin: "null" }))?.status).toBe(403);
-    const request = new Request(url("keys"));
+    const request = new Request(url("keys"), { headers: ours });
     expect((await route.handle(request, { origin: "app://other" }))?.status).toBe(403);
     expect((await put("slot", new Uint8Array([9]), { origin: "app://other" }))?.status).toBe(403);
   });
@@ -82,7 +97,9 @@ describe("storage route", () => {
 
   it("keeps each host in its own folder", async () => {
     await put("mine", new Uint8Array([1]));
-    const theirs = await route.handle(new Request(url("value/mine", "other")), { origin: "app://other" });
+    const theirs = await route.handle(new Request(url("value/mine", "other"), { headers: ours }), {
+      origin: "app://other",
+    });
     expect(theirs?.status).toBe(404);
     expect((await readdir(root)).sort()).toEqual(["game", "other"]);
   });
@@ -163,6 +180,7 @@ describe("storage route", () => {
     const request = new Request(url("value/slot?rotate=1"), {
       method: "PUT",
       headers: {
+        ...ours,
         Origin: own,
         "Content-Type": "application/octet-stream",
         "Content-Length": String(MAX_VALUE_BYTES + 1),
@@ -189,7 +207,7 @@ describe("storage route", () => {
 
   it("answers a file system refusal with its code and no path", async () => {
     const blocked = storageRoute({ root: join(root, "game", "mine"), hosts: ["x"] });
-    const response = await blocked.handle(new Request("app://x/api/storage/v1/keys"));
+    const response = await blocked.handle(new Request("app://x/api/storage/v1/keys", { headers: ours }));
     expect(response?.status).toBe(400);
     const text = await (response as Response).text();
     expect(text).toBe('{"code":"key"}');
@@ -206,7 +224,7 @@ describe("storage route", () => {
   it("uses the scheme it is given", async () => {
     const custom = storageRoute({ root, hosts: ["game"], scheme: "vc" });
     expect(await custom.handle(new Request(url("keys")))).toBeNull();
-    const response = await custom.handle(new Request("vc://game/api/storage/v1/keys"));
+    const response = await custom.handle(new Request("vc://game/api/storage/v1/keys", { headers: ours }));
     expect(response?.status).toBe(200);
   });
 });
