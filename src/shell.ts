@@ -90,8 +90,9 @@ class ShellAdapter implements StorageAdapter {
     await this.send(`aside/${key}?at=${at}`, [204], { method: "POST" });
   }
 
-  async restore(key: string, at: number): Promise<boolean> {
-    const response = await this.send(`restore/${key}?at=${at}`, [200], { method: "POST" });
+  async restore(key: string, at: number, ifBackup?: string): Promise<boolean> {
+    const condition = ifBackup === undefined ? "" : `&if=${encodeURIComponent(ifBackup)}`;
+    const response = await this.send(`restore/${key}?at=${at}${condition}`, [200], { method: "POST" });
     const body = (await response.json().catch(() => null)) as { restored?: unknown } | null;
     if (typeof body?.restored !== "boolean") throw new StorageIoError();
     return body.restored;

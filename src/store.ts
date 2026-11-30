@@ -1,6 +1,6 @@
-import { StorageInvalidError, StorageUnavailableError } from "./errors.ts";
+import { StorageInvalidError, StorageIoError, StorageUnavailableError } from "./errors.ts";
 import { checkKey, checkPrefix, checkSize } from "./keys.ts";
-import { digestOf } from "./digest.ts";
+import { conditionOf, digestOf } from "./digest.ts";
 import { Queue, type WriteOutcome } from "./queue.ts";
 
 /**
@@ -85,16 +85,18 @@ export interface StorageAdapter {
   getBackup(key: string): Promise<Uint8Array | null>;
   /** Afterwards the key holds `bytes`. With `rotate`, the value it held
    *  before becomes its backup; without, the backup stays as it was. With
-   *  `ifCurrent`, writes only while the current value has that digest
-   *  (`digestOf`), and answers false, changing nothing, when it does not. */
+   *  `ifCurrent`, writes only while the current value meets it (`holds`: a
+   *  `digestOf`, or `NO_VALUE` for none), and answers false, changing
+   *  nothing, when it does not. */
   put(key: string, bytes: Uint8Array, rotate: boolean, ifCurrent?: string): Promise<boolean>;
   /** Copies the current value, if any, to a copy stamped `at` (milliseconds
    *  since 1970) that the store never deletes. The current value stays. */
   setAside(key: string, at: number): Promise<void>;
   /** Copies the current value aside as `setAside` does, then puts the backup
-   *  back as the current value (the backup stays). False when there is no
-   *  backup. */
-  restore(key: string, at: number): Promise<boolean>;
+   *  back as the current value (the backup stays). False, changing nothing,
+   *  when there is no backup, or with `ifBackup` when the backup is not the
+   *  value with that digest. */
+  restore(key: string, at: number, ifBackup?: string): Promise<boolean>;
   /** Removes the current value and the backup. */
   delete(key: string): Promise<void>;
   /** Every key holding a value, in any order. */
@@ -102,6 +104,10 @@ export interface StorageAdapter {
   /** Lets go of anything the adapter holds open. Optional. */
   close?(): Promise<void>;
 }
+
+/** How many times a write or a restore checks again after another store
+ *  changed the value under it, before it gives up with `StorageIoError`. */
+const ATTEMPTS = 3;
 
 /** A `GameStore` over `adapter`: checks every key and value, and queues every call. */
 export function createGameStore(adapter: StorageAdapter, options: StoreOptions = {}): GameStore {
@@ -134,14 +140,18 @@ export function createGameStore(adapter: StorageAdapter, options: StoreOptions =
     }
     const wrote = known.get(key);
     if (wrote !== undefined && (await adapter.put(key, bytes, true, wrote))) return;
-    const current = await adapter.get(key);
-    if (current && !(await good(key, current))) {
-      // Known bad bytes never become the backup; they are kept aside instead.
-      await adapter.setAside(key, now());
-      await adapter.put(key, bytes, false);
-      return;
+    // Each write is conditional on the value just checked, so another store
+    // writing in between can never slip an unchecked value into the backup.
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      const current = await adapter.get(key);
+      const checked = conditionOf(current);
+      if (current && !(await good(key, current))) {
+        // Known bad bytes never become the backup; they are kept aside instead.
+        await adapter.setAside(key, now());
+        if (await adapter.put(key, bytes, false, checked)) return;
+      } else if (await adapter.put(key, bytes, true, checked)) return;
     }
-    await adapter.put(key, bytes, true);
+    throw new StorageIoError();
   }
 
   /** Writes the newest of `all` the check takes, checking from the newest
@@ -164,9 +174,13 @@ export function createGameStore(adapter: StorageAdapter, options: StoreOptions =
 
   async function restore(key: string): Promise<boolean> {
     known.delete(key);
-    const backup = await adapter.getBackup(key);
-    if (!backup || !(await good(key, backup))) return false;
-    return adapter.restore(key, now());
+    // Conditional on the backup just checked, as `put` is on the current value.
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      const backup = await adapter.getBackup(key);
+      if (!backup || !(await good(key, backup))) return false;
+      if (await adapter.restore(key, now(), digestOf(backup))) return true;
+    }
+    throw new StorageIoError();
   }
 
   /** Queues `run`, or refuses once the store is closed. */

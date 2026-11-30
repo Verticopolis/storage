@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { StorageIoError } from "./errors.ts";
 import { MemoryAdapter, memoryStore } from "./memory.ts";
 import type { StoreOptions } from "./store.ts";
 import { storeContract } from "./tests/contract.ts";
@@ -71,6 +72,49 @@ describe("memory store", () => {
     expect(adapter.current.get("slot")).toEqual(new Uint8Array([7]));
     expect(adapter.backups.get("slot")).toEqual(new Uint8Array([6]));
     expect([...adapter.setAsideCopies.values()]).toContainEqual(new Uint8Array([0]));
+  });
+
+  it("never rotates bad bytes another store wrote into an empty key between the read and the write", async () => {
+    const adapter = new MemoryAdapter();
+    const get = adapter.get.bind(adapter);
+    let raced = false;
+    adapter.get = async (key) => {
+      const found = await get(key);
+      if (!raced) {
+        raced = true;
+        adapter.current.set(key, new Uint8Array([0]));
+      }
+      return found;
+    };
+    const store = memoryStore({ check: (_key, bytes) => bytes[0] !== 0, now: () => 3 }, adapter);
+    await store.write("slot", new Uint8Array([1]));
+    expect(adapter.current.get("slot")).toEqual(new Uint8Array([1]));
+    expect(adapter.backups.has("slot")).toBe(false);
+    expect(adapter.setAsideCopies.get("slot.unreadable-3")).toEqual(new Uint8Array([0]));
+  });
+
+  it("gives up with an io error, writing nothing, when the value keeps changing under a write or a restore", async () => {
+    const adapter = new MemoryAdapter();
+    const plain = memoryStore({}, adapter);
+    await plain.write("slot", new Uint8Array([1]));
+    await plain.write("slot", new Uint8Array([2]));
+    let n = 10;
+    const get = adapter.get.bind(adapter);
+    adapter.get = async (key) => {
+      const found = await get(key);
+      adapter.current.set(key, new Uint8Array([n++]));
+      return found;
+    };
+    const getBackup = adapter.getBackup.bind(adapter);
+    adapter.getBackup = async (key) => {
+      const found = await getBackup(key);
+      adapter.backups.set(key, new Uint8Array([n++]));
+      return found;
+    };
+    const store = memoryStore({ check: () => true }, adapter);
+    await expect(store.write("slot", new Uint8Array([99]))).rejects.toBeInstanceOf(StorageIoError);
+    await expect(store.restoreBackup("slot")).rejects.toBeInstanceOf(StorageIoError);
+    expect(adapter.current.get("slot")).not.toEqual(new Uint8Array([99]));
   });
 
   it("works with no options at all", async () => {

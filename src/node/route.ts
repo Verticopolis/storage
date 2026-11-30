@@ -61,7 +61,8 @@ const METHODS: Record<Operation, readonly string[]> = {
 /** The query parameters a request must carry, each exactly once, and no others. */
 function queryFor(operation: Operation, method: string, search: URLSearchParams): readonly string[] {
   if (method === "PUT") return search.has("if") ? ["rotate", "if"] : ["rotate"];
-  if (operation === "aside" || operation === "restore") return ["at"];
+  if (operation === "restore") return search.has("if") ? ["at", "if"] : ["at"];
+  if (operation === "aside") return ["at"];
   return [];
 }
 
@@ -167,7 +168,7 @@ export function storageRoute(options: StorageRouteOptions): StorageRoute {
       await adapter.setAside(key, at);
       return new Response(null, { status: 204 });
     }
-    return Response.json({ restored: await adapter.restore(key, at) });
+    return Response.json({ restored: await adapter.restore(key, at, search.get("if") ?? undefined) });
   }
 
   async function route(request: Request): Promise<Response | null> {

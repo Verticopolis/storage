@@ -12,7 +12,18 @@ export function digestOf(bytes: Uint8Array): string {
   return `${bytes.byteLength}:${fnv.toString(16)}:${mul.toString(16)}`;
 }
 
-/** Whether `current` is the value with digest `expected` (null for none). */
+/** The condition for "the key holds no value", which no digest equals. */
+export const NO_VALUE = "none";
+
+/** The digest of `bytes`, or `NO_VALUE` when there are none. */
+export function conditionOf(bytes: Uint8Array | null): string {
+  return bytes ? digestOf(bytes) : NO_VALUE;
+}
+
+/** Whether `current` meets `expected`: anything when it is undefined, no
+ *  value for `NO_VALUE`, otherwise the value with that digest. */
 export function holds(current: Uint8Array | null, expected: string | undefined): boolean {
-  return expected === undefined || (current !== null && digestOf(current) === expected);
+  if (expected === undefined) return true;
+  if (expected === NO_VALUE) return current === null;
+  return current !== null && digestOf(current) === expected;
 }

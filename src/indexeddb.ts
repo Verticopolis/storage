@@ -124,10 +124,10 @@ class IndexedDbAdapter implements StorageAdapter {
     });
   }
 
-  restore(key: string, at: number): Promise<boolean> {
+  restore(key: string, at: number, ifBackup?: string): Promise<boolean> {
     return this.tx("readwrite", async (s) => {
       const backup = bytesOf(await done(s.get(BACKUP + key)));
-      if (!backup) return false;
+      if (!backup || !holds(backup, ifBackup)) return false;
       const before = bytesOf(await done(s.get(CURRENT + key)));
       if (before) s.put(before, await freeAside(s, key, at));
       await done(s.put(backup, CURRENT + key));

@@ -86,6 +86,33 @@ describe("storage route", () => {
     expect((await send("value/cond?rotate=1&if=a&if=b", { method: "PUT" }))?.status).toBe(400);
   });
 
+  it("writes on the condition none only while the key holds no value", async () => {
+    const conditional = () =>
+      send("value/fresh?rotate=1&if=none", {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: new Uint8Array([7]),
+      });
+    expect((await conditional())?.status).toBe(204);
+    expect((await conditional())?.status).toBe(412);
+  });
+
+  it("restores on a condition only while the backup has the digest named", async () => {
+    await put("back", new Uint8Array([1]));
+    await put("back", new Uint8Array([2]));
+    const restore = async (digest: string) =>
+      (
+        (await (await send(`restore/back?at=5&if=${encodeURIComponent(digest)}`, { method: "POST" }))?.json()) as {
+          restored: boolean;
+        }
+      ).restored;
+    expect(await restore(digestOf(new Uint8Array([9])))).toBe(false);
+    expect(new Uint8Array(await ((await send("value/back")) as Response).arrayBuffer())).toEqual(new Uint8Array([2]));
+    expect(await restore(digestOf(new Uint8Array([1])))).toBe(true);
+    expect(new Uint8Array(await ((await send("value/back")) as Response).arrayBuffer())).toEqual(new Uint8Array([1]));
+    expect((await send("restore/back?at=5&if=a&if=b", { method: "POST" }))?.status).toBe(400);
+  });
+
   it("works with no Origin, Sec-Fetch-Site or referrer, the way Electron passes a request", async () => {
     expect((await send("keys", { origin: null }))?.status).toBe(200);
     expect((await put("slot", new Uint8Array([1]), { origin: null }))?.status).toBe(204);
