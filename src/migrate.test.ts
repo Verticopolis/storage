@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { StorageIoError } from "./errors.ts";
+import { StorageInvalidError, StorageIoError } from "./errors.ts";
 import { MemoryAdapter, memoryStore } from "./memory.ts";
+import { digestOf } from "./digest.ts";
 import { DEFAULT_MARKER_KEY, migrateLegacy, type LegacySource } from "./migrate.ts";
 import type { GameStore } from "./store.ts";
 
@@ -27,13 +28,13 @@ describe("legacy migration", () => {
     const store = memoryStore();
     const old = legacy({ "autosave/a.sav": "A", "progress.json": "P" });
     const first = await migrateLegacy(store, old);
-    expect(first).toEqual({ copied: ["autosave/a.sav", "progress.json"], removed: [], failed: [] });
+    expect(first).toEqual({ copied: ["autosave/a.sav", "progress.json"], removed: [], failed: [], conflicts: [] });
     expect(await text(store, "autosave/a.sav")).toBe("A");
     expect(old.kept.size).toBe(2);
     const second = await migrateLegacy(store, old);
-    expect(second).toEqual({ copied: [], removed: ["autosave/a.sav", "progress.json"], failed: [] });
+    expect(second).toEqual({ copied: [], removed: ["autosave/a.sav", "progress.json"], failed: [], conflicts: [] });
     expect(old.kept.size).toBe(0);
-    expect(await migrateLegacy(store, old)).toEqual({ copied: [], removed: [], failed: [] });
+    expect(await migrateLegacy(store, old)).toEqual({ copied: [], removed: [], failed: [], conflicts: [] });
   });
 
   it("never writes old bytes over a value the store already has", async () => {
@@ -56,7 +57,7 @@ describe("legacy migration", () => {
     expect(old.kept.size).toBe(0);
   });
 
-  it("never brings back a key that reappears in the old place after removal", async () => {
+  it("never brings back a key that reappears in the old place after removal, and never deletes it", async () => {
     const store = memoryStore();
     const old = legacy({ k: "1" });
     await migrateLegacy(store, old);
@@ -64,8 +65,37 @@ describe("legacy migration", () => {
     await store.remove("k");
     old.kept.set("k", "an old tab wrote it again");
     const result = await migrateLegacy(store, old);
-    expect(result.removed).toEqual(["k"]);
+    expect(result).toEqual({ copied: [], removed: [], failed: [], conflicts: ["k"] });
     expect(await store.read("k")).toBeNull();
+    expect(old.kept.get("k")).toBe("an old tab wrote it again");
+  });
+
+  it("keeps an old copy written again after it was copied, and says so on every start", async () => {
+    const store = memoryStore();
+    const old = legacy({ "autosave/a.sav": "A" });
+    await migrateLegacy(store, old);
+    // An older build still open writes the old place after the copy.
+    old.kept.set("autosave/a.sav", "played on in the old build");
+    for (let start = 0; start < 2; start++) {
+      const result = await migrateLegacy(store, old);
+      expect(result.conflicts).toEqual(["autosave/a.sav"]);
+      expect(result.removed).toEqual([]);
+    }
+    expect(old.remove).not.toHaveBeenCalled();
+    expect(old.kept.get("autosave/a.sav")).toBe("played on in the old build");
+    expect(await text(store, "autosave/a.sav")).toBe("A");
+  });
+
+  it("treats keys named like an object's own properties as plain keys", async () => {
+    const store = memoryStore();
+    const old = legacy({ a: "A" });
+    old.kept.set("constructor", "C");
+    const first = await migrateLegacy(store, old);
+    expect([...first.copied].sort()).toEqual(["a", "constructor"]);
+    expect(await text(store, "constructor")).toBe("C");
+    const second = await migrateLegacy(store, old);
+    expect([...second.removed].sort()).toEqual(["a", "constructor"]);
+    expect(old.kept.size).toBe(0);
   });
 
   it("resumes after an interrupted run without copying a key twice", async () => {
@@ -80,7 +110,7 @@ describe("legacy migration", () => {
       return put(key, bytes, rotate);
     };
     const first = await migrateLegacy(store, old);
-    expect(first).toEqual({ copied: ["a"], removed: [], failed: ["b", "c"] });
+    expect(first).toEqual({ copied: ["a"], removed: [], failed: ["b", "c"], conflicts: [] });
     adapter.put = put;
     await store.write("a", enc("played since"));
     const second = await migrateLegacy(store, old);
@@ -97,11 +127,21 @@ describe("legacy migration", () => {
     const get = adapter.get.bind(adapter);
     adapter.get = async (key) => (key === "a" && adapter.current.has("a") ? enc("torn") : get(key));
     const result = await migrateLegacy(store, old);
-    expect(result).toEqual({ copied: [], removed: [], failed: ["a"] });
+    expect(result).toEqual({ copied: [], removed: [], failed: ["a"], conflicts: [] });
     expect(adapter.current.has("a")).toBe(false);
     expect(old.kept.has("a")).toBe(true);
     adapter.get = get;
     expect((await migrateLegacy(store, old)).copied).toEqual(["a"]);
+  });
+
+  it("writes its marker through the store's check, which must take keys it does not know", async () => {
+    // A check for save files alone refuses the marker, so nothing can move.
+    const strict = memoryStore({ check: (_key, bytes) => bytes[0] === 0x56 });
+    await expect(migrateLegacy(strict, legacy({ a: "VA" }))).rejects.toBeInstanceOf(StorageInvalidError);
+    expect(await strict.read("a")).toBeNull();
+    // The same check, passing every other key, moves the save.
+    const fair = memoryStore({ check: (key, bytes) => !key.startsWith("autosave/") || bytes[0] === 0x56 });
+    expect((await migrateLegacy(fair, legacy({ "autosave/a.sav": "VA" }))).copied).toEqual(["autosave/a.sav"]);
   });
 
   it("lists a key the store's check refuses as failed", async () => {
@@ -130,6 +170,8 @@ describe("legacy migration", () => {
       "[]",
       '{"run":"x","keys":{}}',
       '{"run":1,"keys":{"a":{"state":"odd"}}}',
+      '{"run":1,"keys":{"a":{"state":"removed"}}}',
+      '{"run":1,"keys":{"a":{"state":"copied","run":1}}}',
       "null",
     ]) {
       const store = memoryStore();
@@ -147,7 +189,7 @@ describe("legacy migration", () => {
     expect(result.copied).toEqual(["a"]);
     expect(JSON.parse((await text(store, "migrate/state")) as string)).toEqual({
       run: 1,
-      keys: { a: { state: "copied", run: 1 } },
+      keys: { a: { state: "copied", run: 1, digest: digestOf(enc("A")) } },
     });
   });
 
