@@ -211,13 +211,20 @@ export class FileAdapter implements StorageAdapter {
   delete(key: string) {
     return this.guard(async () => {
       const file = await this.path(key);
+      let removed = false;
       for (const target of [file, await this.path(key, ".bak")]) {
-        await unlink(target).catch((error: unknown) => {
-          if (codeOf(error) !== "ENOENT") throw error;
-        });
+        removed =
+          (await unlink(target).then(
+            () => true,
+            (error: unknown) => {
+              if (codeOf(error) !== "ENOENT") throw error;
+              return false;
+            },
+          )) || removed;
       }
-      // So a removed value cannot come back after a power cut.
-      await this.syncFolder(file);
+      // So a removed value cannot come back after a power cut. With nothing
+      // removed there is nothing to sync, and maybe no folder to open.
+      if (removed) await this.syncFolder(file);
     });
   }
 

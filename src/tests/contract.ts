@@ -79,6 +79,15 @@ export function storeContract(label: string, open: OpenStore): void {
       await store.remove("never-written");
     });
 
+    it("removes a key that holds nothing, in a folder that does not exist too", async () => {
+      const store = await open(fresh());
+      await expect(store.remove("never")).resolves.toBeUndefined();
+      await expect(store.remove("no/such/folder")).resolves.toBeUndefined();
+      await store.write("no/such/kept", bytes(1));
+      await expect(store.remove("no/such/folder")).resolves.toBeUndefined();
+      expect(await store.keys()).toEqual(["no/such/kept"]);
+    });
+
     it("lists keys sorted, by prefix, without backups or copies set aside", async () => {
       const store = await open(fresh());
       for (const key of ["progress.json", "autosave/b.sav", "autosave/a.sav", "autosave-old", "x/y/z"]) {
