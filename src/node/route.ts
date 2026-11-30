@@ -3,6 +3,7 @@ import { StorageError, StorageTooLargeError, type StorageErrorCode } from "../er
 import { isKey, MAX_VALUE_BYTES } from "../keys.ts";
 import { ANSWER_HEADER, BYTES_TYPE, REQUEST_HEADER, ROUTE_PREFIX, STATUS_FOR } from "../protocol.ts";
 import { Queue } from "../queue.ts";
+import { retryBudget } from "./busy.ts";
 import { FileAdapter, fileError } from "./fileStore.ts";
 
 /**
@@ -36,7 +37,8 @@ export interface StorageRouteOptions {
   readonly scheme?: string;
   /** The largest value a write may carry, in bytes. */
   readonly maxBytes?: number;
-  /** How long a Windows write keeps retrying a busy file, in ms. */
+  /** How long a Windows read or write keeps retrying a busy file, in ms: a
+   *  finite number, 0 or more (`storageRoute` throws a `TypeError` otherwise). */
   readonly busyRetryMs?: number;
 }
 
@@ -109,6 +111,7 @@ function stampOf(search: URLSearchParams): number | null {
 export function storageRoute(options: StorageRouteOptions): StorageRoute {
   const scheme = options.scheme ?? "app";
   const maxBytes = Math.min(options.maxBytes ?? MAX_VALUE_BYTES, MAX_VALUE_BYTES);
+  const busyRetryMs = retryBudget(options.busyRetryMs);
   const hosts = new Set(options.hosts);
   const adapters = new Map<string, Promise<FileAdapter>>();
   const queues = new Map<string, Queue>();
@@ -116,7 +119,7 @@ export function storageRoute(options: StorageRouteOptions): StorageRoute {
   const adapterFor = (host: string) => {
     let adapter = adapters.get(host);
     if (!adapter) {
-      adapter = FileAdapter.open(join(options.root, host), options.busyRetryMs);
+      adapter = FileAdapter.open(join(options.root, host), busyRetryMs);
       adapter.catch(() => adapters.delete(host));
       adapters.set(host, adapter);
     }
