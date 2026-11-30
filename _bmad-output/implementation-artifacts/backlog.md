@@ -31,6 +31,10 @@ How items flow:
 | 2026-11-30 | Retry busy reads on Windows | #5 | storage | review-deferral | P3 | low | — | done | Reads now retry a busy file within `busyRetryMs`, as writes do (`src/node/busy.ts`). |
 | 2026-11-30 | lstat-then-write race | #6 | storage | review-deferral | P3 | low | — | done | Outside the threat model, now written down in ARCHITECTURE.md, "Limits". |
 | 2026-11-30 | Rebuild a migration marker that does not parse | #7 | storage | review-deferral | P3 | low | — | open | **Gated.** On a consumer that migrates (none does yet). A marker that does not parse stops `migrateLegacy` for good, and a game shows its note on every start. Set it aside and rebuild it from what the store holds: a key the store holds counts as copied and is never overwritten, and a key it does not hold is never copied in again (it may have been removed on purpose), so it is marked to stay in the old place and listed under `missing`. Reported by another consumer's review. |
+| 2026-11-30 | Folder sync between backup and value renames | #10 | storage | review-deferral | P3 | low | — | open | **Ready.** From the storage#9 review. A rotating `put` renames `.bak` then the value with no folder sync between; on POSIX a power cut can keep only the second. Windows is not affected. Hot path: measure the extra fsync per autosave first. |
+| 2026-11-30 | Decide `digestOf` before 0.1.0 | #11 | storage | perf | P1 | medium | — | open | From the storage#9 review (hot path F1). The fallback write and a restore hash the value twice; `digestOf` is exported and stored in markers, so changing it after the first publish is major. Decide before 0.1.0. |
+| 2026-11-30 | Migration read-back mismatch removes the backup | #12 | storage | review-deferral | P3 | low | — | open | **Ready.** From the storage#9 review. `migrateLegacy`'s mismatch path calls `store.remove`, which also deletes the key's backup or a value the game wrote meanwhile. Pre-existing, rare. |
+| 2026-11-30 | `remove("a/b")` under a file key | #13 | storage | review-deferral | P3 | low | — | open | **Ready.** From the storage#9 review. The file store refuses it as a key error, the memory store succeeds. Pick one answer and add it to the contract. |
 
 ## Deferral inbox
 
@@ -41,3 +45,10 @@ How items flow:
 - Concurrent `migrateLegacy` from two tabs. Folded into the row for #4.
 - Windows busy reads. Folded into the row for #5.
 - `lstat`-then-write race. Folded into the row for #6.
+
+### Deferred from: review of storage#9 (2026-11-30)
+
+- Folder sync between the `.bak` and value renames in `put`. Folded into the row for #10.
+- `digestOf` hashing twice on the fallback, and whether it stays. Folded into the row for #11.
+- Migration read-back mismatch removing the backup. Folded into the row for #12.
+- `remove("a/b")` under a file key. Folded into the row for #13.
