@@ -47,9 +47,10 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "test:browser": "node scripts/browser-check.ts",
+    "test:browser": "sh scripts/build-lib.sh && node scripts/browser-check.ts",
     "build": "sh scripts/build-lib.sh",
-    "prepack": "sh scripts/build-lib.sh"
+    "prepack": "sh scripts/build-lib.sh",
+    "test:electron": "sh scripts/build-lib.sh && electron scripts/electron-check/main.mjs"
   },
   "dependencies": {
     "write-file-atomic": "7.0.1"
@@ -59,6 +60,7 @@
     "@types/node": "^24.9.0",
     "@types/write-file-atomic": "^4.0.3",
     "@vitest/coverage-v8": "^4.1.12",
+    "electron": "45.5.0",
     "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.1.8",
     "fake-indexeddb": "^6.2.8",
