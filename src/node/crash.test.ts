@@ -132,18 +132,21 @@ async function runUntilKilled(
   how: { ms?: number; killAt?: number; bad?: boolean },
 ): Promise<Step[]> {
   await writeFile(journal, "");
-  await new Promise<void>((resolve, reject) => {
+  const ended = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
     const args = [dir, journal, String(how.killAt ?? 0), ...(how.bad ? ["bad"] : [])];
     const child = fork(writer, args, { stdio: "ignore" });
     child.once("error", reject);
     if (how.ms !== undefined) child.once("message", () => setTimeout(() => child.kill("SIGKILL"), how.ms));
-    child.once("exit", (code, signal) => {
-      if (signal === "SIGKILL") resolve();
-      else reject(new Error(`the writer ended without being killed (code ${code}, signal ${signal})`));
-    });
+    child.once("exit", (code, signal) => resolve({ code, signal }));
   });
   const lines = (await readFile(journal, "utf8")).split("\n").filter(Boolean);
-  return lines.map(stepOf);
+  // A kill by this test ends on SIGKILL. The writer's own kill journals
+  // "killed" first, since on Windows it exits with code 1 and no signal.
+  const selfKilled = lines.at(-1) === "killed";
+  if (ended.signal !== "SIGKILL" && !selfKilled) {
+    throw new Error(`the writer ended without being killed (code ${ended.code}, signal ${ended.signal})`);
+  }
+  return (selfKilled ? lines.slice(0, -1) : lines).map(stepOf);
 }
 
 /** Checks one killed run against the plan: the store holds exactly the state

@@ -29,10 +29,17 @@ const [dir, journal, killAtArg, mode] = process.argv.slice(2) as [string, string
 const killAt = Number(killAtArg ?? 0);
 let armed = false;
 let events = 0;
+/** Kills the writer, saying so first in the journal: on Windows a process
+ *  that kills itself exits with code 1 and no signal, so the test needs the
+ *  line to tell this kill from a writer that threw. */
+const die = () => {
+  appendFileSync(journal, "killed\n");
+  process.kill(process.pid, "SIGKILL");
+};
 for (const name of ["fsync", "rename"] as const) {
   const original = fs[name] as (...args: unknown[]) => unknown;
   (fs as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
-    if (armed && ++events === killAt) process.kill(process.pid, "SIGKILL");
+    if (armed && ++events === killAt) die();
     return original.apply(fs, args);
   };
 }
@@ -52,7 +59,7 @@ if (mode === "bad") {
   armed = true;
   await checked.write(SAVE, save(3));
   done("write 3");
-  process.kill(process.pid, "SIGKILL");
+  die();
   await new Promise(() => undefined);
 }
 
