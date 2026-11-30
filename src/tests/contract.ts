@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { StorageInvalidError, StorageKeyError, StorageTooLargeError } from "../errors.ts";
+import { StorageInvalidError, StorageKeyError, StorageTooLargeError, StorageUnavailableError } from "../errors.ts";
 import { MAX_VALUE_BYTES } from "../keys.ts";
 import type { GameStore, StoreOptions } from "../store.ts";
 
@@ -152,6 +152,19 @@ export function storeContract(label: string, open: OpenStore): void {
       expect(await store.readBackup("slot")).toBeNull();
     });
 
+    it("finishes earlier calls on close, refuses later ones, and settles a second close with the first", async () => {
+      const store = await open(fresh());
+      let wrote = false;
+      void store.write("slot", bytes(1)).then(() => (wrote = true));
+      let closedFirst = false;
+      void store.close().then(() => (closedFirst = true));
+      await store.close();
+      expect(closedFirst).toBe(true);
+      expect(wrote).toBe(true);
+      await expect(store.read("slot")).rejects.toBeInstanceOf(StorageUnavailableError);
+      await expect(store.write("slot", bytes(2))).rejects.toBeInstanceOf(StorageUnavailableError);
+    });
+
     it("settles flush after every call made before it", async () => {
       const store = await open(fresh());
       let done = false;
@@ -274,6 +287,21 @@ export function storeContract(label: string, open: OpenStore): void {
       await expect(good).resolves.toBeUndefined();
       await expect(bad).rejects.toBeInstanceOf(StorageInvalidError);
       expect(await store.read("slot")).toEqual(bytes(0x56, 1));
+    });
+
+    it("checks a burst from its newest bytes back, so newer good bytes cost one check", async () => {
+      const seen: number[] = [];
+      const store = await open(fresh(), {
+        check: (key, value) => key !== "slot" || (seen.push(value[1] ?? 0), headerCheck(key, value)),
+      });
+      const busy = store.read("slot");
+      const older = store.write("slot", bytes(0xff, 1));
+      const newer = store.write("slot", bytes(0x56, 2));
+      await busy;
+      await expect(older).resolves.toBeUndefined();
+      await expect(newer).resolves.toBeUndefined();
+      expect(seen).toEqual([2]);
+      expect(await store.read("slot")).toEqual(bytes(0x56, 2));
     });
   });
 }

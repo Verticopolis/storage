@@ -11,7 +11,8 @@ afterAll(() => rm(base, { recursive: true, force: true }));
 
 const writer = fileURLToPath(new URL("../tests/crashWriter.ts", import.meta.url));
 
-/** Starts the writer, lets it run for `ms`, then kills it outright. */
+/** Starts the writer, lets it run for `ms` after its first restore, then
+ *  kills it outright. */
 function killDuring(dir: string, ms: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = fork(writer, [dir], { stdio: "ignore" });
