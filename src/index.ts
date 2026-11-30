@@ -24,6 +24,7 @@ export {
   migrateLegacy,
   type LegacyEntry,
   type LegacySource,
+  type MigrateOptions,
   type MigrationResult,
 } from "./migrate.ts";
 export { BYTES_TYPE, CLOSE_HOOK, CLOSE_SCRIPT, REQUEST_HEADER, ROUTE_PREFIX, STATUS_FOR } from "./protocol.ts";

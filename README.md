@@ -169,10 +169,15 @@ const result = await flushPage(win.webContents, 5000); // "flushed" | "none" | "
 
 ## Moving old saves in
 
-`migrateLegacy(store, source)` moves a game's saves out of an older place,
-such as localStorage, without losing one. Call it at every start: a key is
-copied, read back and compared on one start, and its old copy is removed on
-a later one. Each key is tracked in a marker the store keeps
+`migrateLegacy(store, source, options)` moves a game's saves out of an
+older place, such as localStorage, without losing one. Call it at every
+start: a key is copied, read back and compared on one start, and its old
+copy is removed on a later one, but only while the store still holds a value
+for it that reads and that `options.check` (pass the store's own check)
+takes. When the store has lost the value, or the game removed it, the old
+copy may be the last one, so it stays and the result lists the key under
+`missing` until the game writes the key again or removes the old copy
+itself. Each key is tracked in a marker the store keeps
 (`migration/legacy.json`), so a run can stop anywhere and the next one picks
 up. A value the store already holds is never overwritten, and a key cleared
 after it was copied never comes back. Read from the store, and fall back to
@@ -180,13 +185,18 @@ the old place only for a key the result lists as `failed`. The marker keeps
 a digest of what each key was copied from, and an old copy is removed only
 while it still matches: one written again since (by an older build still
 open) stays, and the result lists it under `conflicts`. The marker is
-written through the store, so the store's check must take it.
+written through the store, so the store's check must take it. Pass
+`options.markerKey` to keep it under another key.
 
 ```ts
-const result = await migrateLegacy(store, {
-  entries: () => oldSlots().map((slot) => ({ key: `autosave/${slot.id}.sav`, bytes: decode(slot) })),
-  remove: (key) => localStorage.removeItem(oldNameFor(key)),
-});
+const result = await migrateLegacy(
+  store,
+  {
+    entries: () => oldSlots().map((slot) => ({ key: `autosave/${slot.id}.sav`, bytes: decode(slot) })),
+    remove: (key) => localStorage.removeItem(oldNameFor(key)),
+  },
+  { check },
+);
 ```
 
 ## Checks

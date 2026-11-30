@@ -174,7 +174,8 @@ stateDiagram-v2
   unseen --> copied: store empty, write, read back, bytes match
   unseen --> copied: store already holds a value (store wins)
   unseen --> unseen: copy failed (listed in failed, old copy stays)
-  copied --> removed: a later start removes the old copy
+  copied --> removed: a later start finds a good value in the store and removes the old copy
+  copied --> copied: the store holds no value, or none the check takes (listed in missing, the old copy stays)
   removed --> removed: the key turns up again with the bytes copied: only the old copy goes
   copied --> copied: the old copy changed since (listed in conflicts, it stays)
   removed --> removed: the key turns up with other bytes (listed in conflicts, it stays)

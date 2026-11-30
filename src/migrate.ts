@@ -1,6 +1,6 @@
 import { StorageError, StorageIoError } from "./errors.ts";
 import { digestOf } from "./digest.ts";
-import type { GameStore } from "./store.ts";
+import type { GameStore, ValueCheck } from "./store.ts";
 
 /**
  * Moving a game's saves out of an older place (localStorage, an older
@@ -13,7 +13,12 @@ import type { GameStore } from "./store.ts";
  *    "copied" without writing: what the game wrote to the store is newer than
  *    anything in the old place.
  * 2. On a later start, the old copy of a "copied" key is removed, and the key
- *    is marked "removed".
+ *    is marked "removed", but only while the store holds a value for it that
+ *    reads (and that `check`, when given, takes). Otherwise the old copy may
+ *    be the last good one, so it stays and the key is listed in `missing`:
+ *    the store cannot tell a save the game removed on purpose from one that
+ *    was lost, so it never deletes either way. A game that removed the key on
+ *    purpose removes the old copy itself.
  * A key marked once is never copied again, so a retry can never write stale
  * old bytes over a newer value, or bring back a save the game cleared. The
  * marker is written after each key, so an interrupted run loses nothing.
@@ -58,6 +63,19 @@ export interface MigrationResult {
    *  and the store keeps what it holds. Listed again on every start until the
    *  game removes the old copy itself. */
   readonly conflicts: readonly string[];
+  /** Keys copied before whose value the store no longer holds, or holds in a
+   *  form the check refuses: the old copy stays, is never copied in again,
+   *  and is listed on every start until the game writes the key or removes
+   *  the old copy itself. */
+  readonly missing: readonly string[];
+}
+
+export interface MigrateOptions {
+  /** Where the marker is kept; `DEFAULT_MARKER_KEY` unless given. */
+  readonly markerKey?: string;
+  /** The check the game's store uses. A store value it refuses never counts
+   *  as a copy good enough to delete the old one for. */
+  readonly check?: ValueCheck;
 }
 
 /** Where the marker is kept, unless the game names another key. */
@@ -118,8 +136,18 @@ function writeMarker(store: GameStore, key: string, marker: Marker): Promise<voi
 export async function migrateLegacy(
   store: GameStore,
   source: LegacySource,
-  markerKey: string = DEFAULT_MARKER_KEY,
+  options: MigrateOptions = {},
 ): Promise<MigrationResult> {
+  const markerKey = options.markerKey ?? DEFAULT_MARKER_KEY;
+  const check = options.check;
+  const good = async (key: string, bytes: Uint8Array) => {
+    if (!check) return true;
+    try {
+      return (await check(key, bytes)) === true;
+    } catch {
+      return false;
+    }
+  };
   let marker: Marker;
   try {
     marker = await readMarker(store, markerKey);
@@ -135,6 +163,7 @@ export async function migrateLegacy(
   const removed: string[] = [];
   const failed: string[] = [];
   const conflicts: string[] = [];
+  const missing: string[] = [];
   for (const entry of await source.entries()) {
     if (entry.key === markerKey) continue;
     const known = own(keys, entry.key);
@@ -144,6 +173,17 @@ export async function migrateLegacy(
       // it is still the bytes that were copied.
       if (digestOf(entry.bytes) !== known.digest) {
         conflicts.push(entry.key);
+        continue;
+      }
+      let held: Uint8Array | null;
+      try {
+        held = await store.read(entry.key);
+      } catch {
+        failed.push(entry.key);
+        continue;
+      }
+      if (!held || !(await good(entry.key, held))) {
+        missing.push(entry.key);
         continue;
       }
       try {
@@ -174,5 +214,5 @@ export async function migrateLegacy(
       failed.push(entry.key);
     }
   }
-  return { copied, removed, failed, conflicts };
+  return { copied, removed, failed, conflicts, missing };
 }
