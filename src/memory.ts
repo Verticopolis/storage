@@ -1,3 +1,4 @@
+import { holds } from "./digest.ts";
 import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
 
 /**
@@ -21,15 +22,20 @@ export class MemoryAdapter implements StorageAdapter {
     return bytes ? new Uint8Array(bytes) : null;
   }
 
-  async put(key: string, bytes: Uint8Array, rotate: boolean): Promise<void> {
+  async put(key: string, bytes: Uint8Array, rotate: boolean, ifCurrent?: string): Promise<boolean> {
     const before = this.current.get(key);
+    if (!holds(before ?? null, ifCurrent)) return false;
     if (rotate && before) this.backups.set(key, before);
     this.current.set(key, new Uint8Array(bytes));
+    return true;
   }
 
   async setAside(key: string, at: number): Promise<void> {
     const before = this.current.get(key);
-    if (before) this.setAsideCopies.set(`${key}.unreadable-${at}`, before);
+    if (!before) return;
+    let stamp = at;
+    while (this.setAsideCopies.has(`${key}.unreadable-${stamp}`)) stamp++;
+    this.setAsideCopies.set(`${key}.unreadable-${stamp}`, before);
   }
 
   async restore(key: string, at: number): Promise<boolean> {

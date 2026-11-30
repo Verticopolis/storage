@@ -222,14 +222,58 @@ export function storeContract(label: string, open: OpenStore): void {
       expect(await checked.read("slot")).toEqual(bytes(0x56, 1));
     });
 
-    it("with an async check that throws: the write rejects and nothing changes", async () => {
+    it("with a check that throws on new bytes: the write is refused as invalid and nothing changes", async () => {
       const store = await open(fresh(), {
         check: async () => {
           throw new Error("decoder broke");
         },
       });
-      await expect(store.write("slot", bytes(1))).rejects.toThrow("decoder broke");
+      await expect(store.write("slot", bytes(1))).rejects.toBeInstanceOf(StorageInvalidError);
       expect(await store.read("slot")).toBeNull();
+    });
+
+    it("with a check that throws on the current value: it is set aside and the new save lands", async () => {
+      const name = fresh();
+      const plain = await open(name);
+      await plain.write("slot", bytes(0x56, 1));
+      await plain.write("slot", bytes(0xff));
+      await plain.flush();
+      const throwing = (_key: string, b: Uint8Array) => {
+        if (b[0] !== 0x56) throw new Error("decoder broke");
+        return true;
+      };
+      const checked = await open(name, { check: throwing });
+      await checked.write("slot", bytes(0x56, 2));
+      expect(await checked.read("slot")).toEqual(bytes(0x56, 2));
+      // The refused bytes never became the backup; the good one before stays.
+      expect(await checked.readBackup("slot")).toEqual(bytes(0x56, 1));
+    });
+
+    it("with a check that throws on the backup: a restore answers false", async () => {
+      const name = fresh();
+      const plain = await open(name);
+      await plain.write("slot", bytes(0xff));
+      await plain.write("slot", bytes(0x56, 1));
+      await plain.flush();
+      const checked = await open(name, {
+        check: (_key, b) => {
+          if (b[0] !== 0x56) throw new Error("decoder broke");
+          return true;
+        },
+      });
+      expect(await checked.restoreBackup("slot")).toBe(false);
+      expect(await checked.read("slot")).toEqual(bytes(0x56, 1));
+    });
+
+    it("writes the newest good bytes of a burst, and refuses only the bad ones", async () => {
+      const store = await open(fresh(), { check: headerCheck });
+      const busy = store.read("slot");
+      const good = store.write("slot", bytes(0x56, 1));
+      const bad = store.write("slot", bytes(0xff));
+      await busy;
+      await expect(good).resolves.toBeUndefined();
+      await expect(bad).rejects.toBeInstanceOf(StorageInvalidError);
+      expect(await store.read("slot")).toEqual(bytes(0x56, 1));
     });
   });
 }

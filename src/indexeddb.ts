@@ -1,4 +1,5 @@
 import { StorageError, StorageFullError, StorageIoError, StorageUnavailableError } from "./errors.ts";
+import { holds } from "./digest.ts";
 import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
 
 /**
@@ -28,6 +29,14 @@ function done<T>(request: IDBRequest<T>): Promise<T> {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+}
+
+/** The first copy-aside name for `key` at or after `at` that holds nothing,
+ *  so two copies stamped in the same millisecond never replace each other. */
+async function freeAside(s: IDBObjectStore, key: string, at: number): Promise<string> {
+  let stamp = at;
+  while ((await done(s.count(`${ASIDE}${key}:${stamp}`))) > 0) stamp++;
+  return `${ASIDE}${key}:${stamp}`;
 }
 
 function committed(tx: IDBTransaction): Promise<void> {
@@ -96,20 +105,22 @@ class IndexedDbAdapter implements StorageAdapter {
     return this.tx("readonly", async (s) => bytesOf(await done(s.get(BACKUP + key))));
   }
 
-  put(key: string, bytes: Uint8Array, rotate: boolean): Promise<void> {
+  put(key: string, bytes: Uint8Array, rotate: boolean, ifCurrent?: string): Promise<boolean> {
     return this.tx("readwrite", async (s) => {
-      if (rotate) {
+      if (rotate || ifCurrent !== undefined) {
         const before = bytesOf(await done(s.get(CURRENT + key)));
-        if (before) s.put(before, BACKUP + key);
+        if (!holds(before, ifCurrent)) return false;
+        if (rotate && before) s.put(before, BACKUP + key);
       }
       await done(s.put(bytes, CURRENT + key));
+      return true;
     });
   }
 
   setAside(key: string, at: number): Promise<void> {
     return this.tx("readwrite", async (s) => {
       const before = bytesOf(await done(s.get(CURRENT + key)));
-      if (before) await done(s.put(before, `${ASIDE}${key}:${at}`));
+      if (before) await done(s.put(before, await freeAside(s, key, at)));
     });
   }
 
@@ -118,7 +129,7 @@ class IndexedDbAdapter implements StorageAdapter {
       const backup = bytesOf(await done(s.get(BACKUP + key)));
       if (!backup) return false;
       const before = bytesOf(await done(s.get(CURRENT + key)));
-      if (before) s.put(before, `${ASIDE}${key}:${at}`);
+      if (before) s.put(before, await freeAside(s, key, at));
       await done(s.put(backup, CURRENT + key));
       return true;
     });
@@ -138,6 +149,10 @@ class IndexedDbAdapter implements StorageAdapter {
       const keys = await done(s.getAllKeys(range));
       return keys.map((k) => String(k).slice(CURRENT.length));
     });
+  }
+
+  async close(): Promise<void> {
+    this.db.close();
   }
 }
 

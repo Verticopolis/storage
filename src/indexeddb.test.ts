@@ -131,6 +131,46 @@ describe("IndexedDB store", () => {
     expect(await store.readBackup("slot")).toEqual(new Uint8Array([1]));
   });
 
+  it("keeps both copies set aside in the same millisecond", async () => {
+    const shared = new IDBFactory();
+    const plain = await openIndexedDbStore("stamps", { indexedDB: shared, locks: null });
+    await plain.write("slot", new Uint8Array([1]));
+    await plain.write("slot", new Uint8Array([2]));
+    const store = await openIndexedDbStore("stamps", { indexedDB: shared, locks: null, now: () => 9 });
+    expect(await store.restoreBackup("slot")).toBe(true);
+    expect(await store.restoreBackup("slot")).toBe(true);
+    await store.close();
+    await plain.close();
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = shared.open("vc-storage-stamps", 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const keys = await new Promise<IDBValidKey[]>((resolve) => {
+      const request = db.transaction("values").objectStore("values").getAllKeys();
+      request.onsuccess = () => resolve(request.result);
+    });
+    db.close();
+    expect(keys.filter((k) => String(k).startsWith("unreadable:")).sort()).toEqual([
+      "unreadable:slot:10",
+      "unreadable:slot:9",
+    ]);
+  });
+
+  it("lets go of its database when closed, so it can be deleted", async () => {
+    const shared = new IDBFactory();
+    const store = await openIndexedDbStore("closing", { indexedDB: shared, locks: null });
+    await store.write("slot", new Uint8Array([1]));
+    await store.close();
+    await expect(store.read("slot")).rejects.toBeInstanceOf(StorageUnavailableError);
+    const deleted = await new Promise<string>((resolve) => {
+      const request = shared.deleteDatabase("vc-storage-closing");
+      request.onsuccess = () => resolve("deleted");
+      request.onblocked = () => resolve("blocked");
+    });
+    expect(deleted).toBe("deleted");
+  });
+
   it("asks the browser once to keep the data", async () => {
     const persist = vi.fn(async () => true);
     vi.stubGlobal("navigator", { storage: { persist } });
