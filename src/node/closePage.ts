@@ -13,7 +13,9 @@ export interface ScriptRunner {
 
 /**
  * How the page answered:
- * - `flushed`: the game's last save and every queued write finished.
+ * - `flushed`: every close hook ran without throwing and every queued call
+ *   settled. A queued write can have failed: it told its caller. A game that
+ *   must not close on a failed save awaits it in `beforeClose` and throws.
  * - `none`: the page has no store, so there was nothing to wait for.
  * - `timeout`: no answer within the deadline; the writes may still land.
  * - `failed`: the hook threw, or the page could not run the script.

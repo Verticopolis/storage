@@ -166,6 +166,63 @@ the shell closes a window, reloads it, moves it to another page or quits, it
 runs `CLOSE_SCRIPT` in the page through `flushPage`, which waits at most a
 deadline and answers `flushed`, `none`, `timeout` or `failed`.
 
+Finishing is not the same as landing. `flush()`, `close()` and the close hook
+wait for every queued call to settle, and none of them rejects because a call
+before it failed: each call's own promise says whether it landed, and that
+caller has already been told. So `flushed` means every hook ran and the
+queue is empty, not that every write is on disk. A game that must not close
+on a save that failed awaits that save in `beforeClose` and throws when it
+fails, which makes the answer `failed`, and the shell can then ask the player
+before it closes.
+
+## Copies set aside
+
+A copy set aside is the store's last resort against losing a value: it is
+made only when a value the check refuses would otherwise be replaced, and on
+every restore (the value the restore replaces). The policy:
+
+- **Retention.** The store never deletes a copy on its own. Nothing ages out
+  and nothing is rotated away; a `remove` leaves them too. Copies stay few
+  because they come only from a damaged value or a restore the game asked
+  for.
+- **Retrieval today.** The file store keeps them beside the key as
+  `<file>.unreadable-<ms>`, holding exactly the bytes, so a player or support
+  can copy one out by hand; a game that sets one aside should say where. In
+  IndexedDB they are `unreadable:<key>:<ms>` records that only the database
+  tools reach.
+- **Retrieval and pruning to come (#2).** `asides(key)` lists a key's copies
+  (stamp and size, newest first), `readAside(key, at)` reads one, and
+  `pruneAsides(key, keepNewest)` removes all but the newest few, only when the
+  game calls it, never on its own. The route will refuse `aside` and
+  `restore` as `full` once a key holds 32 copies, so a page cannot fill the
+  disk with them; the game prunes, and then saving goes on.
+
+## Limits
+
+What the store defends against, and what it does not:
+
+- **One process per folder.** A store folder belongs to one process at a
+  time. Opening a store clears the temporary files a crash left, which would
+  delete another process's write in flight, and two processes rotating the
+  same key can lose a backup. The shell keeps it to one with
+  `app.requestSingleInstanceLock()`. Never share a store folder with another
+  program, a second copy of the shell, or a sync client that writes into it.
+  Within the one process, every store on a host goes through that host's
+  queue in the route, and writes and restores are conditional on the value
+  they checked, so two windows of one game cannot slip an unchecked value in.
+- **Accidents, not a local attacker.** The store survives crashes, power
+  cuts, a scanner holding a file, links planted at or below a store folder,
+  and pages of other games. It does not defend against a program running as
+  the same user: that program can read and change the folder directly, or
+  swap a folder for a link between the store's `lstat` and its write (#6).
+  The link checks guard against accidents and planted links, not against a
+  local process racing the store.
+- **No secrecy or signing.** Values are kept as they are. The digest only
+  notices that bytes changed; it is not a security check.
+- **The file system's word.** A write is durable once the file system says
+  `fsync` and the folder sync are done. Network drives, some removable
+  drives and folders a cloud client syncs may say so early.
+
 ## Migration
 
 ```mermaid

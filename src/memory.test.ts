@@ -117,6 +117,21 @@ describe("memory store", () => {
     expect(adapter.current.get("slot")).not.toEqual(new Uint8Array([99]));
   });
 
+  it("settles flush and close after a write that failed, which only that write's caller hears about", async () => {
+    const adapter = new MemoryAdapter();
+    adapter.put = async () => {
+      throw new StorageIoError();
+    };
+    const store = memoryStore({}, adapter);
+    const write = store.write("slot", new Uint8Array([1]));
+    await expect(store.flush()).resolves.toBeUndefined();
+    await expect(write).rejects.toBeInstanceOf(StorageIoError);
+    const again = store.write("slot", new Uint8Array([2]));
+    await expect(store.close()).resolves.toBeUndefined();
+    await expect(again).rejects.toBeInstanceOf(StorageIoError);
+    expect(adapter.current.has("slot")).toBe(false);
+  });
+
   it("works with no options at all", async () => {
     const store = memoryStore();
     await store.write("a", new Uint8Array([1]));
