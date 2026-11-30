@@ -255,6 +255,13 @@ describe("storage route", () => {
     expect((await send("value/big", { origin: null }))?.status).toBe(404);
   });
 
+  it("refuses a retry budget that is not a finite number of milliseconds, 0 or more", () => {
+    for (const bad of [Number.NaN, -5, Number.POSITIVE_INFINITY]) {
+      expect(() => storageRoute({ root, hosts: ["game"], busyRetryMs: bad })).toThrow(TypeError);
+    }
+    expect(storageRoute({ root, hosts: ["game"], busyRetryMs: 0 })).toBeTruthy();
+  });
+
   it("never raises the cap past the store's own limit", async () => {
     const wide = storageRoute({ root, hosts: ["game"], maxBytes: MAX_VALUE_BYTES * 2 });
     const request = new Request(url("value/slot?rotate=1"), {
