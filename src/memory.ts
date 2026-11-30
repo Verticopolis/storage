@@ -38,9 +38,9 @@ export class MemoryAdapter implements StorageAdapter {
     this.setAsideCopies.set(`${key}.unreadable-${stamp}`, before);
   }
 
-  async restore(key: string, at: number): Promise<boolean> {
+  async restore(key: string, at: number, ifBackup?: string): Promise<boolean> {
     const backup = this.backups.get(key);
-    if (!backup) return false;
+    if (!backup || !holds(backup, ifBackup)) return false;
     await this.setAside(key, at);
     this.current.set(key, new Uint8Array(backup));
     return true;

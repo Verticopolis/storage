@@ -194,11 +194,11 @@ export class FileAdapter implements StorageAdapter {
     });
   }
 
-  restore(key: string, at: number) {
+  restore(key: string, at: number, ifBackup?: string) {
     return this.guard(async () => {
       const file = await this.path(key);
       const backup = await this.readMaybe(await this.path(key, ".bak"));
-      if (!backup) return false;
+      if (!backup || !holds(backup, ifBackup)) return false;
       // The current file is copied first and replaced second, so a crash in
       // between leaves it as it was, with a spare copy beside it.
       await this.copyAside(key, file, at);

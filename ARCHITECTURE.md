@@ -53,15 +53,18 @@ sequenceDiagram
     S->>A: put(key, bytes, rotate = true, ifCurrent = its digest)
     Note over A: lands only while the current value is still that one
   end
-  S->>A: get(key), when there was no such write or it did not land
-  alt the current value passes the check (or there is no check)
-    S->>A: put(key, bytes, rotate = true)
-    Note over A: old value becomes the backup
-  else the current value fails the check
-    S->>A: setAside(key, now)
-    S->>A: put(key, bytes, rotate = false)
-    Note over A: the backup keeps the last good value
+  loop up to three times, when there was no such write or it did not land
+    S->>A: get(key), and check what it holds
+    alt the current value passes the check (or there is none)
+      S->>A: put(key, bytes, rotate = true, ifCurrent = what was checked)
+      Note over A: old value becomes the backup
+    else the current value fails the check
+      S->>A: setAside(key, now)
+      S->>A: put(key, bytes, rotate = false, ifCurrent = what was checked)
+      Note over A: the backup keeps the last good value
+    end
   end
+  Note over S: still not landed: StorageIoError, nothing written
 ```
 
 A store remembers the digest of each value it wrote after checking, so a run
@@ -70,6 +73,15 @@ write. The adapter rotates on the condition that the current value still has
 that digest, so a write by another store in between (another tab, another
 window through the same route) is noticed and the value is read and checked
 after all. A remove, a restore or a failed write forgets the key.
+
+Every write that follows a check is conditional on the value checked
+(`ifCurrent` is its digest, or `NO_VALUE` when the key held none), and a
+restore is conditional on the backup checked (`ifBackup`). So another store
+writing between the check and the write can never put a value no one checked
+into the backup or back as the current value: the condition fails, the store
+reads and checks again, and gives up with `StorageIoError` after three tries.
+A copy set aside is only ever a copy, so setting aside a value that changed
+meanwhile loses nothing.
 
 ## On disk
 

@@ -6,15 +6,19 @@ import type { StorageErrorCode } from "./errors.ts";
  * operation; the page's `GameStore` queues and checks them, and the main
  * process serves them from a file store for that origin's host alone.
  *
- * | Request                          | Operation   | Answer                      |
- * | -------------------------------- | ----------- | --------------------------- |
- * | GET    value/<key>               | get         | 200 bytes, or 404           |
- * | GET    backup/<key>              | getBackup   | 200 bytes, or 404           |
- * | PUT    value/<key>?rotate=1|0    | put         | 204                         |
- * | POST   aside/<key>?at=<ms>       | setAside    | 204                         |
- * | POST   restore/<key>?at=<ms>     | restore     | 200 JSON `{"restored":bool}` |
- * | DELETE value/<key>               | delete      | 204                         |
- * | GET    keys                      | list        | 200 JSON array of keys      |
+ * | Request                              | Operation | Answer                       |
+ * | ------------------------------------ | --------- | ---------------------------- |
+ * | GET    value/<key>                   | get       | 200 bytes, or 404            |
+ * | GET    backup/<key>                  | getBackup | 200 bytes, or 404            |
+ * | PUT    value/<key>?rotate=1|0[&if=c] | put       | 204, or 412 when `c` fails   |
+ * | POST   aside/<key>?at=<ms>           | setAside  | 204                          |
+ * | POST   restore/<key>?at=<ms>[&if=d]  | restore   | 200 JSON `{"restored":bool}` |
+ * | DELETE value/<key>                   | delete    | 204                          |
+ * | GET    keys                          | list      | 200 JSON array of keys       |
+ *
+ * `if` makes a write or a restore conditional (`StorageAdapter.put` and
+ * `restore`): `c` is the current value's digest or `none`, `d` the backup's
+ * digest.
  *
  * A refusal answers JSON `{"code": <StorageErrorCode>}` with the status below.
  * A host the shell keeps no store for is refused as `unavailable`. Every
