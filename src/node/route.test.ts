@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -156,6 +156,32 @@ describe("storage route", () => {
     const theirs = await route.handle(new Request(url("value/mine", "other"), { headers: ours }));
     expect(theirs?.status).toBe(404);
     expect((await readdir(root)).sort()).toEqual(["game", "other"]);
+  });
+
+  it("refuses as unavailable a host whose folder is a link to another host's, touching neither", async () => {
+    const shared = await mkdtemp(join(tmpdir(), "vc-storage-linked-"));
+    try {
+      await mkdir(join(shared, "first"));
+      await writeFile(join(shared, "first", "slot"), "first's save");
+      await symlink(join(shared, "first"), join(shared, "second"), process.platform === "win32" ? "junction" : "dir");
+      const linked = storageRoute({ root: shared, hosts: ["first", "second"] });
+      const ask = (host: string, path: string, init: RequestInit = {}) =>
+        linked.handle(new Request(url(path, host), { ...init, headers: { ...ours, ...init.headers } }));
+      const read = await ask("second", "value/slot");
+      expect(read?.status).toBe(503);
+      expect(await read?.json()).toEqual({ code: "unavailable" });
+      const write = await ask("second", "value/slot?rotate=1", {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: new Uint8Array([1]),
+      });
+      expect(write?.status).toBe(503);
+      expect((await ask("second", "value/slot", { method: "DELETE" }))?.status).toBe(503);
+      expect(await readFile(join(shared, "first", "slot"), "utf8")).toBe("first's save");
+      expect((await ask("first", "value/slot"))?.status).toBe(200);
+    } finally {
+      await rm(shared, { recursive: true, force: true });
+    }
   });
 
   it("refuses bad keys, encoded paths, fragments and unknown operations", async () => {

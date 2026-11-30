@@ -159,7 +159,8 @@ const result = await flushPage(win.webContents, 5000); // "flushed" | "none" | "
   `corsEnabled` privilege, and let no shell code answer a CORS preflight for
   the storage path.
 - Each host gets a file store at `<root>/<host>/`, and its requests run one
-  at a time whichever window sends them. Run one shell process per
+  at a time whichever window sends them. A host whose folder is a link or a
+  junction is answered as `unavailable`, never followed. Run one shell process per
   `root`: Electron's `app.requestSingleInstanceLock()` does that.
 - `flushPage` runs the page's close hooks (each open store's `beforeClose`,
   then its queued writes, in the order the stores opened; one that fails

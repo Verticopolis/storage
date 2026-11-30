@@ -1,5 +1,5 @@
 import { lstat, mkdir, open, readdir, readFile, realpath, unlink } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import writeFileAtomic from "write-file-atomic";
 import { StorageError, StorageFullError, StorageIoError, StorageKeyError, StorageUnavailableError } from "../errors.ts";
 import { holds } from "../digest.ts";
@@ -64,11 +64,19 @@ export class FileAdapter implements StorageAdapter {
     this.busyRetryMs = busyRetryMs;
   }
 
-  /** Opens (and creates) the folder `dir`, and clears writes a crash left behind. */
+  /** Opens (and creates) the folder `dir`, and clears writes a crash left
+   *  behind. The folder itself must be a real folder: a link or a junction
+   *  there could hand one store another's files, so it is refused as
+   *  unavailable. The folders above it may be links. */
   static async open(dir: string, busyRetryMs = 2000): Promise<FileAdapter> {
     try {
-      await mkdir(dir, { recursive: true });
-      const adapter = new FileAdapter(await realpath(dir), busyRetryMs);
+      const at = resolve(dir);
+      const before = await lstat(at).catch(() => null);
+      if (before?.isSymbolicLink()) throw new StorageUnavailableError();
+      await mkdir(at, { recursive: true });
+      const stat = await lstat(at);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) throw new StorageUnavailableError();
+      const adapter = new FileAdapter(join(await realpath(dirname(at)), basename(at)), busyRetryMs);
       await adapter.clearTemps();
       return adapter;
     } catch (error) {
