@@ -1,0 +1,72 @@
+name: 🐛 Bug report
+description: A store in @verticopolis/storage loses, changes or refuses a value it should keep, or crashes.
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! This repository holds a game-agnostic save store: the store contract, the IndexedDB store, the shell store and the file store with its route. A save format or a game's own messages belong to that game.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The package version or commit, or the whole version line from the game's title screen.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - The file store or the route (desktop shell)
+        - The shell store (a page in a desktop shell)
+        - The IndexedDB store (browser)
+        - The legacy migration
+        - Other (note in description)
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The code or the game steps that show it.
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: dropdown
+    id: browser
+    attributes:
+      label: Browser
+      options:
+        - Chrome / Chromium
+        - Firefox
+        - Safari
+        - Edge
+        - Not in a browser (Node or tests)
+        - Other (note in description)
+    validations:
+      required: true
+  - type: textarea
+    id: console
+    attributes:
+      label: Console errors
+      description: Paste any errors from the browser dev-tools console or the test output. This is automatically formatted as code.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true

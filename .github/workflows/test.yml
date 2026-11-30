@@ -1,0 +1,143 @@
+name: Test CI
+
+concurrency:
+  # Cancel superseded PR runs; keep main pushes.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The package's checks: install from the lockfile, then typecheck, lint and
+# check the formatting; run the unit tests with coverage on Linux, Windows and
+# macOS, since a file store behaves differently on each (locking, reserved
+# names, links and junctions, renames); run the route inside the pinned
+# Electron; and run the IndexedDB store in real Chromium.
+#
+# A pull request that changes only prose (.github/actions/docs-only lists
+# it) still runs every job, so the required checks report, but every step
+# after Scope skips. A new step here needs the same `if`.
+jobs:
+  lint:
+    # The name stays "Typecheck and lint": the rulesets require that check.
+    name: Typecheck and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Scope
+        id: scope
+        uses: ./.github/actions/docs-only
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.scope.outputs.run == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        if: steps.scope.outputs.run == 'true'
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: npm run typecheck
+        if: steps.scope.outputs.run == 'true'
+      - run: npm run lint
+        if: steps.scope.outputs.run == 'true'
+      - run: npm run format:check
+        if: steps.scope.outputs.run == 'true'
+      - run: npm run build
+        if: steps.scope.outputs.run == 'true'
+      # Install the packed tarball into an empty project and import every entry point.
+      - run: npm run test:package
+        if: steps.scope.outputs.run == 'true'
+
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Scope
+        id: scope
+        uses: ./.github/actions/docs-only
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.scope.outputs.run == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        if: steps.scope.outputs.run == 'true'
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      # Coverage holds the thresholds in vitest.config.ts on every system.
+      - run: npm run test:coverage
+        if: steps.scope.outputs.run == 'true'
+
+  electron:
+    name: Electron route
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Scope
+        id: scope
+        uses: ./.github/actions/docs-only
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.scope.outputs.run == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        if: steps.scope.outputs.run == 'true'
+      - run: npm run build
+        if: steps.scope.outputs.run == 'true'
+      # Ubuntu's runner blocks the user namespaces Chromium's own sandbox
+      # needs; the page still runs with `sandbox: true` and no Node.
+      - name: Run the route in Electron
+        if: steps.scope.outputs.run == 'true'
+        run: xvfb-run -a npx electron --no-sandbox scripts/electron-check/main.mjs
+
+  browser:
+    name: Browser check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Scope
+        id: scope
+        uses: ./.github/actions/docs-only
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.scope.outputs.run == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        if: steps.scope.outputs.run == 'true'
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: npx playwright install --with-deps chromium
+        if: steps.scope.outputs.run == 'true'
+      - run: npm run test:browser
+        if: steps.scope.outputs.run == 'true'

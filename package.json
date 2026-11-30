@@ -1,0 +1,75 @@
+{
+  "name": "@verticopolis/storage",
+  "version": "0.0.0",
+  "description": "Async, binary-first save storage for games: one store per game, atomic writes with a backup, IndexedDB in a browser and a file store for a desktop shell's main process.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Verticopolis/storage.git"
+  },
+  "homepage": "https://github.com/Verticopolis/storage#readme",
+  "bugs": "https://github.com/Verticopolis/storage/issues",
+  "engines": {
+    "node": "^20.17.0 || >=22.9.0"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./indexeddb": {
+      "types": "./lib/indexeddb.d.ts",
+      "default": "./lib/indexeddb.js"
+    },
+    "./shell": {
+      "types": "./lib/shell.d.ts",
+      "default": "./lib/shell.js"
+    },
+    "./node": {
+      "types": "./lib/node/index.d.ts",
+      "default": "./lib/node/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:browser": "sh scripts/build-lib.sh && node scripts/browser-check.ts",
+    "build": "sh scripts/build-lib.sh",
+    "prepack": "sh scripts/build-lib.sh",
+    "test:electron": "sh scripts/build-lib.sh && electron scripts/electron-check/main.mjs",
+    "test:package": "sh scripts/package-consumer.sh"
+  },
+  "dependencies": {
+    "write-file-atomic": "7.0.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.9.0",
+    "@types/write-file-atomic": "^4.0.3",
+    "@vitest/coverage-v8": "^4.1.12",
+    "electron": "45.5.0",
+    "eslint": "^10.15.0",
+    "eslint-config-prettier": "^10.1.8",
+    "fake-indexeddb": "^6.2.8",
+    "globals": "^17.14.0",
+    "playwright": "^1.61.1",
+    "prettier": "3.10.1",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.73.0",
+    "vitest": "^4.1.12"
+  }
+}
