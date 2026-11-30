@@ -1,5 +1,5 @@
 import { fork } from "node:child_process";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,10 +27,11 @@ function whole(value: Uint8Array | null): boolean {
   return value.byteLength === 512 * 1024 && value.every((b) => b === value[0]);
 }
 
-describe("a write killed partway", () => {
-  it("leaves every file with its old bytes or its new ones, and no temporary files", async () => {
+describe("a write or a restore killed partway", () => {
+  it("leaves every file with its old bytes or its new ones, every copy set aside whole, and no temporary files", async () => {
     const dir = join(base, "run");
     let saved = 0;
+    let restored = 0;
     for (let round = 0; round < 12; round++) {
       await killDuring(dir, 20 + ((round * 37) % 120));
       const store = await createFileStore(dir);
@@ -43,7 +44,12 @@ describe("a write killed partway", () => {
       if (progress) expect(JSON.parse(new TextDecoder().decode(progress))).toHaveProperty("generation");
       const files = [...(await readdir(dir)), ...(await readdir(join(dir, "autosave")).catch(() => []))];
       expect(files.filter((f) => /\.\d+$/.test(f))).toEqual([]);
+      for (const aside of files.filter((f) => f.startsWith("slot.sav.unreadable-"))) {
+        restored++;
+        expect(whole(new Uint8Array(await readFile(join(dir, "autosave", aside))))).toBe(true);
+      }
     }
     expect(saved).toBeGreaterThan(0);
+    expect(restored).toBeGreaterThan(0);
   }, 60000);
 });

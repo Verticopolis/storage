@@ -2,6 +2,7 @@ import { lstat, mkdir, open, readdir, readFile, realpath, unlink } from "node:fs
 import { join, sep } from "node:path";
 import writeFileAtomic from "write-file-atomic";
 import { StorageError, StorageFullError, StorageIoError, StorageKeyError, StorageUnavailableError } from "../errors.ts";
+import { holds } from "../digest.ts";
 import { isKey, MAX_KEY_SEGMENTS } from "../keys.ts";
 import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions } from "../store.ts";
 
@@ -160,17 +161,19 @@ export class FileAdapter implements StorageAdapter {
     return this.guard(async () => this.readMaybe(await this.path(key, ".bak")));
   }
 
-  put(key: string, bytes: Uint8Array, rotate: boolean) {
+  put(key: string, bytes: Uint8Array, rotate: boolean, ifCurrent?: string) {
     return this.guard(async () => {
       const file = await this.path(key);
       await this.path(key, ".bak");
       await mkdir(file.slice(0, file.lastIndexOf(sep)), { recursive: true });
-      if (rotate) {
+      if (rotate || ifCurrent !== undefined) {
         const before = await this.readMaybe(file);
-        if (before) await this.writeAtomic(file + ".bak", before);
+        if (!holds(before, ifCurrent)) return false;
+        if (rotate && before) await this.writeAtomic(file + ".bak", before);
       }
       await this.writeAtomic(file, bytes);
       await this.syncFolder(file);
+      return true;
     });
   }
 
@@ -207,11 +210,14 @@ export class FileAdapter implements StorageAdapter {
 
   delete(key: string) {
     return this.guard(async () => {
-      for (const file of [await this.path(key), await this.path(key, ".bak")]) {
-        await unlink(file).catch((error: unknown) => {
+      const file = await this.path(key);
+      for (const target of [file, await this.path(key, ".bak")]) {
+        await unlink(target).catch((error: unknown) => {
           if (codeOf(error) !== "ENOENT") throw error;
         });
       }
+      // So a removed value cannot come back after a power cut.
+      await this.syncFolder(file);
     });
   }
 
