@@ -1,0 +1,177 @@
+import { StorageError, StorageFullError, StorageIoError, StorageUnavailableError } from "./errors.ts";
+import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
+
+/**
+ * A store in the browser's IndexedDB: one database per namespace, one object
+ * store, values kept as their raw bytes. Every operation that changes more
+ * than one record (a write moving the old value to the backup, a restore) is
+ * one `readwrite` transaction with strict durability, so it lands whole or not
+ * at all. Where Web Locks exist, every change takes a lock named after the
+ * namespace, so two tabs of one game never interleave theirs.
+ */
+
+const DB_PREFIX = "vc-storage-";
+const VALUES = "values";
+const CURRENT = "cur:";
+const BACKUP = "bak:";
+const ASIDE = "unreadable:";
+
+export interface IndexedDbOptions extends StoreOptions {
+  /** The IndexedDB to use; the page's own by default. */
+  readonly indexedDB?: IDBFactory;
+  /** Web Locks to use; the page's own by default, none when it has none. */
+  readonly locks?: LockManager | null;
+}
+
+function done<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function committed(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+/** The store error for what IndexedDB threw. */
+function storageError(error: unknown): StorageError {
+  if (error instanceof StorageError) return error;
+  const name = (error as { name?: unknown } | null)?.name;
+  if (name === "QuotaExceededError") return new StorageFullError();
+  if (name === "InvalidStateError" || name === "SecurityError") return new StorageUnavailableError();
+  return new StorageIoError();
+}
+
+function bytesOf(value: unknown): Uint8Array | null {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  return null;
+}
+
+class IndexedDbAdapter implements StorageAdapter {
+  private readonly db: IDBDatabase;
+  private readonly lockName: string;
+  private readonly locks: LockManager | null;
+
+  constructor(db: IDBDatabase, lockName: string, locks: LockManager | null) {
+    this.db = db;
+    this.lockName = lockName;
+    this.locks = locks;
+  }
+
+  /** Runs `body` in one transaction and settles once it has committed. */
+  private async tx<T>(mode: IDBTransactionMode, body: (store: IDBObjectStore) => Promise<T>): Promise<T> {
+    const run = async () => {
+      let tx: IDBTransaction | null = null;
+      try {
+        tx = this.db.transaction(VALUES, mode, { durability: mode === "readwrite" ? "strict" : "default" });
+        const end = committed(tx);
+        end.catch(() => undefined);
+        const result = await body(tx.objectStore(VALUES));
+        await end;
+        return result;
+      } catch (error) {
+        try {
+          tx?.abort();
+        } catch {
+          // Already finished or aborted.
+        }
+        throw storageError(error);
+      }
+    };
+    if (mode === "readwrite" && this.locks) return this.locks.request(this.lockName, run) as Promise<T>;
+    return run();
+  }
+
+  get(key: string): Promise<Uint8Array | null> {
+    return this.tx("readonly", async (s) => bytesOf(await done(s.get(CURRENT + key))));
+  }
+
+  getBackup(key: string): Promise<Uint8Array | null> {
+    return this.tx("readonly", async (s) => bytesOf(await done(s.get(BACKUP + key))));
+  }
+
+  put(key: string, bytes: Uint8Array, rotate: boolean): Promise<void> {
+    return this.tx("readwrite", async (s) => {
+      if (rotate) {
+        const before = bytesOf(await done(s.get(CURRENT + key)));
+        if (before) s.put(before, BACKUP + key);
+      }
+      await done(s.put(bytes, CURRENT + key));
+    });
+  }
+
+  setAside(key: string, at: number): Promise<void> {
+    return this.tx("readwrite", async (s) => {
+      const before = bytesOf(await done(s.get(CURRENT + key)));
+      if (before) await done(s.put(before, `${ASIDE}${key}:${at}`));
+    });
+  }
+
+  restore(key: string, at: number): Promise<boolean> {
+    return this.tx("readwrite", async (s) => {
+      const backup = bytesOf(await done(s.get(BACKUP + key)));
+      if (!backup) return false;
+      const before = bytesOf(await done(s.get(CURRENT + key)));
+      if (before) s.put(before, `${ASIDE}${key}:${at}`);
+      await done(s.put(backup, CURRENT + key));
+      return true;
+    });
+  }
+
+  delete(key: string): Promise<void> {
+    return this.tx("readwrite", async (s) => {
+      s.delete(CURRENT + key);
+      await done(s.delete(BACKUP + key));
+    });
+  }
+
+  list(): Promise<string[]> {
+    return this.tx("readonly", async (s) => {
+      // Every current key sorts between "cur:" and "cur;" (";" follows ":").
+      const range = IDBKeyRange.bound(CURRENT, "cur;", false, true);
+      const keys = await done(s.getAllKeys(range));
+      return keys.map((k) => String(k).slice(CURRENT.length));
+    });
+  }
+}
+
+function openDb(factory: IDBFactory, name: string): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = factory.open(name, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(VALUES)) request.result.createObjectStore(VALUES);
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new StorageUnavailableError());
+  });
+}
+
+/**
+ * Opens the store for `namespace` (one per game, letters, digits and `-`).
+ * Rejects with `StorageUnavailableError` where IndexedDB is missing or
+ * refuses (some private windows). Asks the browser once to keep the data
+ * persistent; a refusal changes nothing else.
+ */
+export async function openIndexedDbStore(namespace: string, options: IndexedDbOptions = {}): Promise<GameStore> {
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(namespace))
+    throw new TypeError("a namespace is lowercase letters, digits and -");
+  const factory = options.indexedDB ?? globalThis.indexedDB;
+  if (!factory) throw new StorageUnavailableError();
+  let db: IDBDatabase;
+  try {
+    db = await openDb(factory, DB_PREFIX + namespace);
+  } catch (error) {
+    throw error instanceof StorageError ? error : new StorageUnavailableError();
+  }
+  const nav = globalThis.navigator as Navigator | undefined;
+  void nav?.storage?.persist?.().catch(() => false);
+  const locks = options.locks === undefined ? (nav?.locks ?? null) : options.locks;
+  return createGameStore(new IndexedDbAdapter(db, DB_PREFIX + namespace, locks), options);
+}
