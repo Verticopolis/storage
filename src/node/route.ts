@@ -1,0 +1,205 @@
+import { join } from "node:path";
+import { StorageError, StorageTooLargeError, type StorageErrorCode } from "../errors.ts";
+import { isKey, MAX_VALUE_BYTES } from "../keys.ts";
+import { BYTES_TYPE, ROUTE_PREFIX, STATUS_FOR } from "../protocol.ts";
+import { Queue } from "../queue.ts";
+import { FileAdapter, fileError } from "./fileStore.ts";
+
+/**
+ * The main process's side of `protocol.ts`: answers a page's storage
+ * requests from a file store kept for the page's host alone, under
+ * `<root>/<host>/`. A host not listed in `hosts` gets no store. The host is
+ * read from the request's own address, so a page can never name another
+ * game's folder.
+ *
+ * Every request is checked before anything is read: the scheme, the host, the
+ * `Origin` header (which must name the same host, and must be there on every
+ * request that changes something), `Sec-Fetch-Site` when present, the method,
+ * the path, the key, the query and, for a write, the type and the size. A
+ * body larger than `maxBytes` is refused before it is read in full.
+ *
+ * Requests for one host run one at a time, in order, whichever window sends
+ * them.
+ */
+
+export interface StorageRouteOptions {
+  /** The folder holding one folder per host. */
+  readonly root: string;
+  /** The hosts that get a store, such as `["my-game"]`. */
+  readonly hosts: readonly string[];
+  /** The shell's scheme, without the colon. */
+  readonly scheme?: string;
+  /** The largest value a write may carry, in bytes. */
+  readonly maxBytes?: number;
+  /** How long a Windows write keeps retrying a busy file, in ms. */
+  readonly busyRetryMs?: number;
+}
+
+/** What the shell knows about who sent a request, beyond its headers. */
+export interface RequestFrom {
+  /** The origin of the page that sent it, when the shell can tell. */
+  readonly origin?: string | null;
+}
+
+export interface StorageRoute {
+  /** The answer to `request`, or null when it is not a storage request. */
+  handle(request: Request, from?: RequestFrom): Promise<Response | null>;
+  /** Settles once every request for `host` received so far has been answered. */
+  idle(host: string): Promise<void>;
+}
+
+type Operation = "value" | "backup" | "aside" | "restore";
+const OPERATIONS = new Set<string>(["value", "backup", "aside", "restore"]);
+
+/** The methods each operation answers. */
+const METHODS: Record<Operation, readonly string[]> = {
+  value: ["GET", "PUT", "DELETE"],
+  backup: ["GET"],
+  aside: ["POST"],
+  restore: ["POST"],
+};
+
+/** The query parameters a request must carry, each exactly once, and no others. */
+function queryFor(operation: Operation, method: string): readonly string[] {
+  if (method === "PUT") return ["rotate"];
+  if (operation === "aside" || operation === "restore") return ["at"];
+  return [];
+}
+
+function refuse(code: StorageErrorCode): Response {
+  return Response.json({ code }, { status: STATUS_FOR[code] });
+}
+
+function forbidden(): Response {
+  return new Response(null, { status: 403 });
+}
+
+/** The request's body, refused once it passes `max` bytes. */
+async function readCapped(request: Request, max: number): Promise<Uint8Array> {
+  const length = request.headers.get("Content-Length");
+  if (length !== null && !(Number(length) <= max)) throw new StorageTooLargeError();
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      throw new StorageTooLargeError();
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return bytes;
+}
+
+function stampOf(search: URLSearchParams): number | null {
+  const at = Number(search.get("at"));
+  return search.has("at") && Number.isSafeInteger(at) && at >= 0 ? at : null;
+}
+
+export function storageRoute(options: StorageRouteOptions): StorageRoute {
+  const scheme = options.scheme ?? "app";
+  const maxBytes = Math.min(options.maxBytes ?? MAX_VALUE_BYTES, MAX_VALUE_BYTES);
+  const hosts = new Set(options.hosts);
+  const adapters = new Map<string, Promise<FileAdapter>>();
+  const queues = new Map<string, Queue>();
+
+  const adapterFor = (host: string) => {
+    let adapter = adapters.get(host);
+    if (!adapter) {
+      adapter = FileAdapter.open(join(options.root, host), options.busyRetryMs);
+      adapter.catch(() => adapters.delete(host));
+      adapters.set(host, adapter);
+    }
+    return adapter;
+  };
+  const queueFor = (host: string) => {
+    let queue = queues.get(host);
+    if (!queue) queues.set(host, (queue = new Queue()));
+    return queue;
+  };
+
+  async function answer(request: Request, host: string, rest: string, search: URLSearchParams): Promise<Response> {
+    const method = request.method;
+    if (rest === "keys") {
+      if (method !== "GET" || [...search.keys()].length > 0) return refuse("key");
+      const adapter = await adapterFor(host);
+      return Response.json((await adapter.list()).sort());
+    }
+    const slash = rest.indexOf("/");
+    const operation = rest.slice(0, slash);
+    const key = rest.slice(slash + 1);
+    if (slash < 0 || !OPERATIONS.has(operation) || !isKey(key)) return refuse("key");
+    if (!METHODS[operation as Operation].includes(method)) return new Response(null, { status: 405 });
+    const params = [...search.keys()];
+    const wants = queryFor(operation as Operation, method);
+    if (params.length !== wants.length || !wants.every((p) => search.getAll(p).length === 1)) return refuse("key");
+    const adapter = await adapterFor(host);
+
+    if (method === "GET") {
+      const bytes = operation === "value" ? await adapter.get(key) : await adapter.getBackup(key);
+      if (!bytes) return new Response(null, { status: 404 });
+      return new Response(bytes as BodyInit, { status: 200, headers: { "Content-Type": BYTES_TYPE } });
+    }
+    if (method === "PUT") {
+      const rotate = search.get("rotate");
+      if (rotate !== "0" && rotate !== "1") return refuse("key");
+      if (request.headers.get("Content-Type") !== BYTES_TYPE) return refuse("key");
+      await adapter.put(key, await readCapped(request, maxBytes), rotate === "1");
+      return new Response(null, { status: 204 });
+    }
+    if (method === "DELETE") {
+      await adapter.delete(key);
+      return new Response(null, { status: 204 });
+    }
+    const at = stampOf(search);
+    if (at === null) return refuse("key");
+    if (operation === "aside") {
+      await adapter.setAside(key, at);
+      return new Response(null, { status: 204 });
+    }
+    return Response.json({ restored: await adapter.restore(key, at) });
+  }
+
+  return {
+    async handle(request, from = {}) {
+      let url: URL;
+      try {
+        url = new URL(request.url);
+      } catch {
+        return null;
+      }
+      if (url.protocol !== `${scheme}:` || !url.pathname.startsWith(ROUTE_PREFIX)) return null;
+      const host = url.host;
+      if (!hosts.has(host)) return new Response(null, { status: 404 });
+      const own = `${scheme}://${host}`;
+      const origin = request.headers.get("Origin");
+      if (origin !== null && origin !== own) return forbidden();
+      if (from.origin !== undefined && from.origin !== null && from.origin !== own) return forbidden();
+      const site = request.headers.get("Sec-Fetch-Site");
+      if (site !== null && site !== "same-origin") return forbidden();
+      const changes = request.method !== "GET" && request.method !== "HEAD";
+      if (changes && origin !== own && from.origin !== own) return forbidden();
+      const rest = url.pathname.slice(ROUTE_PREFIX.length);
+      if (rest.includes("%") || url.hash) return refuse("key");
+      return queueFor(host).add(null, async () => {
+        try {
+          return await answer(request, host, rest, url.searchParams);
+        } catch (error) {
+          const refusal = error instanceof StorageError ? error : fileError(error);
+          return refuse(refusal.code);
+        }
+      });
+    },
+    idle: (host) => queueFor(host).add(null, async () => undefined),
+  };
+}
