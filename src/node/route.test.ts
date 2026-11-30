@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -86,6 +86,33 @@ describe("storage route", () => {
     expect((await send("value/cond?rotate=1&if=a&if=b", { method: "PUT" }))?.status).toBe(400);
   });
 
+  it("writes on the condition none only while the key holds no value", async () => {
+    const conditional = () =>
+      send("value/fresh?rotate=1&if=none", {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: new Uint8Array([7]),
+      });
+    expect((await conditional())?.status).toBe(204);
+    expect((await conditional())?.status).toBe(412);
+  });
+
+  it("restores on a condition only while the backup has the digest named", async () => {
+    await put("back", new Uint8Array([1]));
+    await put("back", new Uint8Array([2]));
+    const restore = async (digest: string) =>
+      (
+        (await (await send(`restore/back?at=5&if=${encodeURIComponent(digest)}`, { method: "POST" }))?.json()) as {
+          restored: boolean;
+        }
+      ).restored;
+    expect(await restore(digestOf(new Uint8Array([9])))).toBe(false);
+    expect(new Uint8Array(await ((await send("value/back")) as Response).arrayBuffer())).toEqual(new Uint8Array([2]));
+    expect(await restore(digestOf(new Uint8Array([1])))).toBe(true);
+    expect(new Uint8Array(await ((await send("value/back")) as Response).arrayBuffer())).toEqual(new Uint8Array([1]));
+    expect((await send("restore/back?at=5&if=a&if=b", { method: "POST" }))?.status).toBe(400);
+  });
+
   it("works with no Origin, Sec-Fetch-Site or referrer, the way Electron passes a request", async () => {
     expect((await send("keys", { origin: null }))?.status).toBe(200);
     expect((await put("slot", new Uint8Array([1]), { origin: null }))?.status).toBe(204);
@@ -129,6 +156,32 @@ describe("storage route", () => {
     const theirs = await route.handle(new Request(url("value/mine", "other"), { headers: ours }));
     expect(theirs?.status).toBe(404);
     expect((await readdir(root)).sort()).toEqual(["game", "other"]);
+  });
+
+  it("refuses as unavailable a host whose folder is a link to another host's, touching neither", async () => {
+    const shared = await mkdtemp(join(tmpdir(), "vc-storage-linked-"));
+    try {
+      await mkdir(join(shared, "first"));
+      await writeFile(join(shared, "first", "slot"), "first's save");
+      await symlink(join(shared, "first"), join(shared, "second"), process.platform === "win32" ? "junction" : "dir");
+      const linked = storageRoute({ root: shared, hosts: ["first", "second"] });
+      const ask = (host: string, path: string, init: RequestInit = {}) =>
+        linked.handle(new Request(url(path, host), { ...init, headers: { ...ours, ...init.headers } }));
+      const read = await ask("second", "value/slot");
+      expect(read?.status).toBe(503);
+      expect(await read?.json()).toEqual({ code: "unavailable" });
+      const write = await ask("second", "value/slot?rotate=1", {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: new Uint8Array([1]),
+      });
+      expect(write?.status).toBe(503);
+      expect((await ask("second", "value/slot", { method: "DELETE" }))?.status).toBe(503);
+      expect(await readFile(join(shared, "first", "slot"), "utf8")).toBe("first's save");
+      expect((await ask("first", "value/slot"))?.status).toBe(200);
+    } finally {
+      await rm(shared, { recursive: true, force: true });
+    }
   });
 
   it("refuses bad keys, encoded paths, fragments and unknown operations", async () => {
@@ -200,6 +253,13 @@ describe("storage route", () => {
     expect(response?.status).toBe(413);
     expect(pulled).toBeLessThan(6);
     expect((await send("value/big", { origin: null }))?.status).toBe(404);
+  });
+
+  it("refuses a retry budget that is not a finite number of milliseconds, 0 or more", () => {
+    for (const bad of [Number.NaN, -5, Number.POSITIVE_INFINITY]) {
+      expect(() => storageRoute({ root, hosts: ["game"], busyRetryMs: bad })).toThrow(TypeError);
+    }
+    expect(storageRoute({ root, hosts: ["game"], busyRetryMs: 0 })).toBeTruthy();
   });
 
   it("never raises the cap past the store's own limit", async () => {

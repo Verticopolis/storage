@@ -32,8 +32,8 @@ interface GameStore {
   remove(key: string): Promise<void>; // the value and its backup
   restoreBackup(key: string): Promise<boolean>;
   keys(prefix?: string): Promise<string[]>; // sorted
-  flush(): Promise<void>; // settles after every earlier call
-  close(): Promise<void>; // finishes every earlier call, then refuses the rest
+  flush(): Promise<void>; // settles after every earlier call, landed or not
+  close(): Promise<void>; // the same, then refuses the rest
 }
 ```
 
@@ -67,6 +67,16 @@ interface GameStore {
   what the store holds (a database connection, a shell's close hook). Later
   calls reject with `StorageUnavailableError`, and a second `close()` settles
   with the first.
+- **Finished is not landed.** `flush()` and `close()` settle once every
+  earlier call has settled, and never reject because one of those failed:
+  they say the queue is through, not that everything in it landed. Each
+  call's own promise says whether it landed. A game that must know, before
+  it closes, awaits its last write (in a shell, inside `beforeClose`, so a
+  failure there makes `flushPage` answer `failed`).
+- **One file store per folder.** A store folder belongs to one file store,
+  or one route, in one process: never open a second on a folder one already
+  has open. See "Limits" in ARCHITECTURE.md for that and the rest of the
+  threat model.
 - **Binary.** Values are `Uint8Array`s and travel as they are, never as base64
   or text. A store keeps its own copy of what it is given. The largest value
   is 64 MiB (`MAX_VALUE_BYTES`).
@@ -159,7 +169,8 @@ const result = await flushPage(win.webContents, 5000); // "flushed" | "none" | "
   `corsEnabled` privilege, and let no shell code answer a CORS preflight for
   the storage path.
 - Each host gets a file store at `<root>/<host>/`, and its requests run one
-  at a time whichever window sends them. Run one shell process per
+  at a time whichever window sends them. A host whose folder is a link or a
+  junction is answered as `unavailable`, never followed. Run one shell process per
   `root`: Electron's `app.requestSingleInstanceLock()` does that.
 - `flushPage` runs the page's close hooks (each open store's `beforeClose`,
   then its queued writes, in the order the stores opened; one that fails
@@ -168,24 +179,49 @@ const result = await flushPage(win.webContents, 5000); // "flushed" | "none" | "
 
 ## Moving old saves in
 
-`migrateLegacy(store, source)` moves a game's saves out of an older place,
-such as localStorage, without losing one. Call it at every start: a key is
-copied, read back and compared on one start, and its old copy is removed on
-a later one. Each key is tracked in a marker the store keeps
-(`migration/legacy.json`), so a run can stop anywhere and the next one picks
-up. A value the store already holds is never overwritten, and a key cleared
-after it was copied never comes back. Read from the store, and fall back to
-the old place only for a key the result lists as `failed`. The marker keeps
-a digest of what each key was copied from, and an old copy is removed only
-while it still matches: one written again since (by an older build still
-open) stays, and the result lists it under `conflicts`. The marker is
-written through the store, so the store's check must take it.
+`migrateLegacy(store, source, options)` moves a game's saves out of an
+older place, such as localStorage, without losing one. Call it at every
+start: a key is copied, read back and compared on one start, and its old
+copy is removed on a later one, but only while the store still holds a value
+for it that reads and that `options.check` takes. The check is required:
+pass the store's own check (a store with none passes `() => true`). Each key
+is tracked in a marker the store keeps (`migration/legacy.json`), so a run
+can stop anywhere and the next one picks up. A value the store already holds
+is never overwritten, and a key cleared after it was copied is never copied
+in again. Read from the store, and fall back to the old place only for a key
+the result lists as `failed`. The marker keeps a digest of what each key was
+copied from, and an old copy is removed only while it still matches: one
+written again since (by an older build still open) stays, and the result
+lists it under `conflicts`. The marker is written through the store, so the
+store's check must take it. Pass `options.markerKey` to keep it under
+another key.
+
+A key under `missing` was copied before, but the store now holds no value
+for it, or one the check refuses. The store cannot tell a save the game
+removed on purpose from one that was lost, so it never deletes the old copy
+then: it may be the only good one. What the game does with it:
+
+- When the game removed the key on purpose (the player deleted the save),
+  remove the old copy too, with the same `source.remove`.
+- Otherwise offer it to the player as a save that can be brought back. To
+  bring it back, write its bytes to the store under its key; the next start
+  then finds a good value and removes the old copy. A marked key is never
+  copied in again by itself, so nothing else brings it back.
+
+Keep the marker through a game's "clear everything": with the marker gone,
+the next start copies every old copy still there (each `missing` and
+`conflicts` key) back in, which brings back saves the player removed. A game
+that clears everything also clears the old place first, or keeps the marker.
 
 ```ts
-const result = await migrateLegacy(store, {
-  entries: () => oldSlots().map((slot) => ({ key: `autosave/${slot.id}.sav`, bytes: decode(slot) })),
-  remove: (key) => localStorage.removeItem(oldNameFor(key)),
-});
+const result = await migrateLegacy(
+  store,
+  {
+    entries: () => oldSlots().map((slot) => ({ key: `autosave/${slot.id}.sav`, bytes: decode(slot) })),
+    remove: (key) => localStorage.removeItem(oldNameFor(key)),
+  },
+  { check },
+);
 ```
 
 ## Checks

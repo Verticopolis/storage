@@ -53,15 +53,18 @@ sequenceDiagram
     S->>A: put(key, bytes, rotate = true, ifCurrent = its digest)
     Note over A: lands only while the current value is still that one
   end
-  S->>A: get(key), when there was no such write or it did not land
-  alt the current value passes the check (or there is no check)
-    S->>A: put(key, bytes, rotate = true)
-    Note over A: old value becomes the backup
-  else the current value fails the check
-    S->>A: setAside(key, now)
-    S->>A: put(key, bytes, rotate = false)
-    Note over A: the backup keeps the last good value
+  loop up to three times, when there was no such write or it did not land
+    S->>A: get(key), and check what it holds
+    alt the current value passes the check (or there is none)
+      S->>A: put(key, bytes, rotate = true, ifCurrent = what was checked)
+      Note over A: old value becomes the backup
+    else the current value fails the check
+      S->>A: setAside(key, now)
+      S->>A: put(key, bytes, rotate = false, ifCurrent = what was checked)
+      Note over A: the backup keeps the last good value
+    end
   end
+  Note over S: still not landed: StorageIoError, nothing written
 ```
 
 A store remembers the digest of each value it wrote after checking, so a run
@@ -70,6 +73,15 @@ write. The adapter rotates on the condition that the current value still has
 that digest, so a write by another store in between (another tab, another
 window through the same route) is noticed and the value is read and checked
 after all. A remove, a restore or a failed write forgets the key.
+
+Every write that follows a check is conditional on the value checked
+(`ifCurrent` is its digest, or `NO_VALUE` when the key held none), and a
+restore is conditional on the backup checked (`ifBackup`). So another store
+writing between the check and the write can never put a value no one checked
+into the backup or back as the current value: the condition fails, the store
+reads and checks again, and gives up with `StorageIoError` after three tries.
+A copy set aside is only ever a copy, so setting aside a value that changed
+meanwhile loses nothing.
 
 ## On disk
 
@@ -91,7 +103,10 @@ the system allows it. A rotating write copies the current file to `.bak` the
 same way first, so a crash leaves each file with its old bytes or its new
 ones. Opening a store removes the temporary files a crash left, which is why
 a key may not end in `.<digits>`. The store walks every path with `lstat`
-and refuses a link or a junction at any step. On Windows a write retries
+and refuses a link or a junction at any step below its folder, and opening
+refuses a store folder that is itself a link or a junction (answered as
+`unavailable`), so a link left at `<root>/<host>` can never hand one game
+another's files. The folders above it may be links. On Windows a read or a write retries
 while a scanner holds the file busy (`busyRetryMs`).
 
 In IndexedDB, one database per game (`vc-storage-<namespace>`) holds
@@ -131,8 +146,8 @@ records this on every run. The request header stands in for the origin:
 
 The host comes from the request's own address, so a page can only ever reach
 its own folder, and an unlisted host gets no store at all: it is answered
-`unavailable`. The Electron check's hostile page is the second listed host,
-the real case of two games in one shell. Every answer from the route carries
+`unavailable`. The Electron check's hostile page is a second listed host,
+with its own store beside the first. Every answer from the route carries
 `X-Storage-Answer: 1`, and the shell store treats an answer without it (a
 shell that never mounted the route, a file server's 404) as saving being
 unavailable, never as "no value" or "written".
@@ -151,6 +166,75 @@ the shell closes a window, reloads it, moves it to another page or quits, it
 runs `CLOSE_SCRIPT` in the page through `flushPage`, which waits at most a
 deadline and answers `flushed`, `none`, `timeout` or `failed`.
 
+Finishing is not the same as landing. `flush()`, `close()` and the close hook
+wait for every queued call to settle, and none of them rejects because a call
+before it failed: each call's own promise says whether it landed, and that
+caller has already been told. So `flushed` means every hook ran and the
+queue is empty, not that every write is on disk. A game that must not close
+on a save that failed awaits that save in `beforeClose` and throws when it
+fails, which makes the answer `failed`, and the shell can then ask the player
+before it closes.
+
+## Copies set aside
+
+A copy set aside is the store's last resort against losing a value: it is
+made only when a value the check refuses would otherwise be replaced, and on
+every restore (the value the restore replaces). The policy:
+
+- **Retention.** The store never deletes a copy on its own. Nothing ages out
+  and nothing is rotated away; a `remove` leaves them too. Copies stay few
+  because they come only from a damaged value or a restore the game asked
+  for.
+- **Retrieval today.** The file store keeps them beside the key as
+  `<file>.unreadable-<ms>`, holding exactly the bytes, so a player or support
+  can copy one out by hand; a game that sets one aside should say where. In
+  IndexedDB they are `unreadable:<key>:<ms>` records that only the database
+  tools reach.
+- **Retrieval and pruning to come (#2).** `asides(key)` lists a key's copies
+  (stamp and size, newest first), `readAside(key, at)` reads one, and
+  `pruneAsides(key, keepNewest)` removes all but the newest few, only when the
+  game calls it, never on its own. The route will refuse `aside` and
+  `restore` as `full` once a key holds 32 copies, so a page cannot fill the
+  disk with them; the game prunes, and then saving goes on.
+
+## Limits
+
+What the store defends against, and what it does not:
+
+- **One file store per folder, in one process.** A store folder belongs to
+  one file store, or one route, in one process at a time. Opening a file
+  store clears the temporary files a crash left, which would delete another
+  store's write in flight, and the file store's read, check and write are
+  atomic only among one store's own calls, so two file stores (in two
+  processes, or opened twice in one) rotating the same key can lose a
+  backup. The shell keeps it to one process with
+  `app.requestSingleInstanceLock()`, and opens one route, which opens one
+  file store per host and keeps it. Never open a second file store on a
+  folder a route or another file store has open, and never share a store
+  folder with another program, a second copy of the shell, or a sync client
+  that writes into it. Every page's requests for a host go through that
+  host's queue in the route, and the shell store's writes and restores are
+  conditional on the value they checked, so two windows of one game cannot
+  slip an unchecked value in. The contract's race tests, which open two
+  stores on one name, model that case (two windows on one route), and two
+  tabs on one IndexedDB database or two memory stores on one adapter, not
+  two file stores on one folder.
+- **Accidents, not a local attacker.** The store survives crashes, power
+  cuts, a scanner holding a file, links planted at or below a store folder,
+  and pages of other games reaching another game's folder. It does not yet
+  defend against a page filling the disk: until #2 bounds them, a page can
+  make any number of copies set aside (`aside` and `restore`), each up to
+  64 MiB. It does not defend against a program running as
+  the same user: that program can read and change the folder directly, or
+  swap a folder for a link between the store's `lstat` and its write (#6).
+  The link checks guard against accidents and planted links, not against a
+  local process racing the store.
+- **No secrecy or signing.** Values are kept as they are. The digest only
+  notices that bytes changed; it is not a security check.
+- **The file system's word.** A write is durable once the file system says
+  `fsync` and the folder sync are done. Network drives, some removable
+  drives and folders a cloud client syncs may say so early.
+
 ## Migration
 
 ```mermaid
@@ -159,7 +243,8 @@ stateDiagram-v2
   unseen --> copied: store empty, write, read back, bytes match
   unseen --> copied: store already holds a value (store wins)
   unseen --> unseen: copy failed (listed in failed, old copy stays)
-  copied --> removed: a later start removes the old copy
+  copied --> removed: a later start finds a good value in the store and removes the old copy
+  copied --> copied: the store holds no value, or none the check takes (listed in missing, the old copy stays)
   removed --> removed: the key turns up again with the bytes copied: only the old copy goes
   copied --> copied: the old copy changed since (listed in conflicts, it stays)
   removed --> removed: the key turns up with other bytes (listed in conflicts, it stays)

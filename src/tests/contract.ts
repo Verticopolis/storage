@@ -79,6 +79,15 @@ export function storeContract(label: string, open: OpenStore): void {
       await store.remove("never-written");
     });
 
+    it("removes a key that holds nothing, in a folder that does not exist too", async () => {
+      const store = await open(fresh());
+      await expect(store.remove("never")).resolves.toBeUndefined();
+      await expect(store.remove("no/such/folder")).resolves.toBeUndefined();
+      await store.write("no/such/kept", bytes(1));
+      await expect(store.remove("no/such/folder")).resolves.toBeUndefined();
+      expect(await store.keys()).toEqual(["no/such/kept"]);
+    });
+
     it("lists keys sorted, by prefix, without backups or copies set aside", async () => {
       const store = await open(fresh());
       for (const key of ["progress.json", "autosave/b.sav", "autosave/a.sav", "autosave-old", "x/y/z"]) {
@@ -287,6 +296,55 @@ export function storeContract(label: string, open: OpenStore): void {
       await expect(good).resolves.toBeUndefined();
       await expect(bad).rejects.toBeInstanceOf(StorageInvalidError);
       expect(await store.read("slot")).toEqual(bytes(0x56, 1));
+    });
+
+    it("with a check: a write never rotates a value it did not check into the backup", async () => {
+      const name = fresh();
+      const other = await open(name);
+      await other.write("slot", bytes(0x56, 1));
+      await other.flush();
+      let raced = false;
+      const checked = await open(name, {
+        now: () => 1000,
+        check: async (key, value) => {
+          if (key === "slot" && value[1] === 1 && !raced) {
+            // Another store writes a bad value between this store's check and its write.
+            raced = true;
+            await other.write("slot", bytes(0xff));
+            await other.flush();
+          }
+          return headerCheck(key, value);
+        },
+      });
+      await checked.write("slot", bytes(0x56, 3));
+      expect(raced).toBe(true);
+      expect(await checked.read("slot")).toEqual(bytes(0x56, 3));
+      expect(await checked.readBackup("slot")).toEqual(bytes(0x56, 1));
+    });
+
+    it("with a check: a restore never puts back a backup it did not check", async () => {
+      const name = fresh();
+      const other = await open(name);
+      await other.write("slot", bytes(0x56, 1));
+      await other.write("slot", bytes(0x56, 2));
+      await other.flush();
+      let raced = false;
+      const checked = await open(name, {
+        check: async (key, value) => {
+          if (key === "slot" && value[1] === 1 && !raced) {
+            // The backup turns bad between this store's check and its restore.
+            raced = true;
+            await other.write("slot", bytes(0xff));
+            await other.write("slot", bytes(0x56, 4));
+            await other.flush();
+          }
+          return headerCheck(key, value);
+        },
+      });
+      expect(await checked.restoreBackup("slot")).toBe(false);
+      expect(raced).toBe(true);
+      expect(await checked.read("slot")).toEqual(bytes(0x56, 4));
+      expect(await checked.readBackup("slot")).toEqual(bytes(0xff));
     });
 
     it("checks a burst from its newest bytes back, so newer good bytes cost one check", async () => {

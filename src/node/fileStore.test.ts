@@ -121,14 +121,34 @@ describe("file store", () => {
     expect(await readdir(outside)).toEqual(["secret"]);
   });
 
-  it.skipIf(isWindows)("opens a folder reached through a link at its real path", async () => {
+  it("opens a folder whose parent is reached through a link or a junction, at its real path", async () => {
     const real = folder();
     await mkdir(real, { recursive: true });
     const link = folder();
-    await symlink(real, link);
-    const store = await createFileStore(link);
+    await symlink(real, link, isWindows ? "junction" : "dir");
+    const store = await createFileStore(join(link, "game"));
     await store.write("slot", bytes(1));
-    expect(await readdir(real)).toEqual(["slot"]);
+    expect(await readdir(join(real, "game"))).toEqual(["slot"]);
+  });
+
+  it("refuses as unavailable a store folder that is itself a link or a junction, touching nothing", async () => {
+    const other = folder();
+    await mkdir(other, { recursive: true });
+    await writeFile(join(other, "slot"), "another store's save");
+    const link = folder();
+    await symlink(other, link, isWindows ? "junction" : "dir");
+    await expect(createFileStore(link)).rejects.toBeInstanceOf(StorageUnavailableError);
+    expect(await readdir(other)).toEqual(["slot"]);
+    expect(await readFile(join(other, "slot"), "utf8")).toBe("another store's save");
+  });
+
+  it.skipIf(isWindows)("refuses as unavailable a store folder that is a link to a file", async () => {
+    const file = folder();
+    await writeFile(file, "not a folder");
+    const link = folder();
+    await symlink(file, link);
+    await expect(createFileStore(link)).rejects.toBeInstanceOf(StorageUnavailableError);
+    expect(await readFile(file, "utf8")).toBe("not a folder");
   });
 
   it("answers unavailable when the folder cannot be made", async () => {

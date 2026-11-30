@@ -1,8 +1,9 @@
 import { lstat, mkdir, open, readdir, readFile, realpath, unlink } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import writeFileAtomic from "write-file-atomic";
 import { StorageError, StorageFullError, StorageIoError, StorageKeyError, StorageUnavailableError } from "../errors.ts";
 import { holds } from "../digest.ts";
+import { retryBudget, whileBusy } from "./busy.ts";
 import { isKey, MAX_KEY_SEGMENTS } from "../keys.ts";
 import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions } from "../store.ts";
 
@@ -21,11 +22,12 @@ import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions
  */
 
 export interface FileStoreOptions extends StoreOptions {
-  /** How long a Windows write keeps retrying a busy file, in ms. */
+  /** How long a Windows read or write keeps retrying a busy file, in ms: a
+   *  finite number, 0 or more (2000 unless given; anything else rejects the
+   *  open with a `TypeError`). */
   readonly busyRetryMs?: number;
 }
 
-const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
 const TEMP = /\.\d+$/;
 
 function codeOf(error: unknown): string {
@@ -53,8 +55,6 @@ export function fileError(error: unknown): StorageError {
   }
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 export class FileAdapter implements StorageAdapter {
   private readonly root: string;
   private readonly busyRetryMs: number;
@@ -64,11 +64,21 @@ export class FileAdapter implements StorageAdapter {
     this.busyRetryMs = busyRetryMs;
   }
 
-  /** Opens (and creates) the folder `dir`, and clears writes a crash left behind. */
-  static async open(dir: string, busyRetryMs = 2000): Promise<FileAdapter> {
+  /** Opens (and creates) the folder `dir`, and clears writes a crash left
+   *  behind. The folder itself must be a real folder: a link or a junction
+   *  there could hand one store another's files, so it is refused as
+   *  unavailable. The folders above it may be links. A `busyRetryMs` that is
+   *  not a finite number, 0 or more, is a `TypeError`. */
+  static async open(dir: string, busyRetryMs?: number): Promise<FileAdapter> {
+    const retryMs = retryBudget(busyRetryMs);
     try {
-      await mkdir(dir, { recursive: true });
-      const adapter = new FileAdapter(await realpath(dir), busyRetryMs);
+      const at = resolve(dir);
+      const before = await lstat(at).catch(() => null);
+      if (before?.isSymbolicLink()) throw new StorageUnavailableError();
+      await mkdir(at, { recursive: true });
+      const stat = await lstat(at);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) throw new StorageUnavailableError();
+      const adapter = new FileAdapter(join(await realpath(dirname(at)), basename(at)), retryMs);
       await adapter.clearTemps();
       return adapter;
     } catch (error) {
@@ -99,9 +109,13 @@ export class FileAdapter implements StorageAdapter {
     return at + suffix;
   }
 
+  /** The file's bytes, or null when there is none; retried on Windows while
+   *  the file is busy, as a write is. A view on the buffer read, which
+   *  nothing else holds, so the bytes are not copied again. */
   private async readMaybe(file: string): Promise<Uint8Array | null> {
     try {
-      return new Uint8Array(await readFile(file));
+      const read = await whileBusy(() => readFile(file), this.busyRetryMs);
+      return new Uint8Array(read.buffer, read.byteOffset, read.byteLength);
     } catch (error) {
       if (codeOf(error) === "ENOENT") return null;
       throw error;
@@ -119,17 +133,9 @@ export class FileAdapter implements StorageAdapter {
   }
 
   /** write-file-atomic, retried while Windows reports the file busy. */
-  private async writeAtomic(file: string, bytes: Uint8Array): Promise<void> {
-    const deadline = Date.now() + this.busyRetryMs;
-    for (let wait = 10; ; wait = Math.min(wait * 2, 200)) {
-      try {
-        await writeFileAtomic(file, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { fsync: true });
-        return;
-      } catch (error) {
-        if (process.platform !== "win32" || !BUSY.has(codeOf(error)) || Date.now() >= deadline) throw error;
-        await sleep(wait);
-      }
-    }
+  private writeAtomic(file: string, bytes: Uint8Array): Promise<void> {
+    const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return whileBusy(() => writeFileAtomic(file, data, { fsync: true }), this.busyRetryMs);
   }
 
   /** Syncs the folder holding `file`, so a rename survives a power cut. Not
@@ -194,14 +200,17 @@ export class FileAdapter implements StorageAdapter {
     });
   }
 
-  restore(key: string, at: number) {
+  restore(key: string, at: number, ifBackup?: string) {
     return this.guard(async () => {
       const file = await this.path(key);
       const backup = await this.readMaybe(await this.path(key, ".bak"));
-      if (!backup) return false;
+      if (!backup || !holds(backup, ifBackup)) return false;
       // The current file is copied first and replaced second, so a crash in
-      // between leaves it as it was, with a spare copy beside it.
+      // between leaves it as it was, with a spare copy beside it. The folder
+      // is synced in between so a power cut cannot keep the second rename
+      // and drop the first.
       await this.copyAside(key, file, at);
+      await this.syncFolder(file);
       await this.writeAtomic(file, backup);
       await this.syncFolder(file);
       return true;
@@ -211,13 +220,23 @@ export class FileAdapter implements StorageAdapter {
   delete(key: string) {
     return this.guard(async () => {
       const file = await this.path(key);
-      for (const target of [file, await this.path(key, ".bak")]) {
-        await unlink(target).catch((error: unknown) => {
-          if (codeOf(error) !== "ENOENT") throw error;
-        });
+      let removed = false;
+      // The backup goes first: a crash or a busy file between the two then
+      // leaves the value with no backup, never a backup that could bring a
+      // removed value back.
+      for (const target of [await this.path(key, ".bak"), file]) {
+        removed =
+          (await whileBusy(() => unlink(target), this.busyRetryMs).then(
+            () => true,
+            (error: unknown) => {
+              if (codeOf(error) !== "ENOENT") throw error;
+              return false;
+            },
+          )) || removed;
       }
-      // So a removed value cannot come back after a power cut.
-      await this.syncFolder(file);
+      // So a removed value cannot come back after a power cut. With nothing
+      // removed there is nothing to sync, and maybe no folder to open.
+      if (removed) await this.syncFolder(file);
     });
   }
 
