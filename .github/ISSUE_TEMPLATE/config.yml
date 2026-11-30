@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 🎮 Report a problem in the game
+    url: https://github.com/Verticopolis/web/issues/new/choose
+    about: Something wrong while playing at verticopolis.com. Not sure which repository it belongs to? Start there.
+  - name: 🔎 Search existing issues
+    url: https://github.com/Verticopolis/storage/issues?q=is%3Aissue
+    about: Check whether your bug or idea has already been reported.
+  - name: 🔐 Report a security vulnerability
+    url: https://github.com/Verticopolis/storage/security/advisories/new
+    about: Privately disclose a security issue. Please don't open a public issue for vulnerabilities.
