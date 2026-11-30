@@ -1,0 +1,43 @@
+# Engineering Backlog (Verticopolis/storage)
+
+The backlog for this repository: follow-ups, review deferrals and ideas that
+are real but not actioned in the PR that found them. Must-fix items to ship a
+change belong in that change's tasks.
+
+How items flow:
+
+1. The review skills (`bmad-code-review`, `gds-code-review`, `*-quick-dev`)
+   append each `defer` finding to the **Deferral inbox** below, under a dated
+   `### Deferred from:` heading.
+2. The PR that parks a `defer` triages its own new inbox entries before it
+   merges: it folds each into a curated row (with a mirror issue when
+   unresolved), marks it absorbed or superseded with a pointer, or retires it
+   with a one-line factual reason.
+3. **GitHub mirror.** Every curated row that is not finished has a matching
+   open issue in this repository, recorded in the `GH` column as `#N`. Close
+   the issue when the row finishes and set the `GH` cell to `—`.
+4. `Type`: `review-deferral`, `perf`, `feature-request`, `bug`,
+   `design-decision`, `task`. `Status`: `open`, `in-progress`, `idea`,
+   `parked`, `done`, `resolved`, `superseded`.
+5. `Priority`: **P1** work next, **P2** when you next touch the area, **P3**
+   low, gated or awaiting a spec. Within P3, Notes lead with **Ready.** or
+   **Gated.**
+
+| Date | Story | GH | Epic | Type | Priority | Severity | Owner | Status | Notes |
+| ---- | ----- | -- | ---- | ---- | -------- | -------- | ----- | ------ | ----- |
+| 2026-11-30 | Set-aside copies: list, read, prune | #2 | storage | design-decision | P2 | medium | — | open | From the storage#1 review. Copies set aside are never deleted and nothing can list them; IndexedDB ones are unreachable; the route lets a page make any number with `aside`. Needs a recovery design and a bound. |
+| 2026-11-30 | IndexedDB versionchange and blocked open | #3 | storage | review-deferral | P2 | medium | — | open | From the storage#1 review. No `onversionchange`, so a later version stays blocked by open tabs; `onblocked` rejects while the open can still succeed and leak a connection. |
+| 2026-11-30 | Lock the legacy migration across tabs | #4 | storage | review-deferral | P3 | low | — | open | **Gated.** On a consumer with several tabs. Two concurrent `migrateLegacy` runs can drop marker entries; take a Web Lock around the run. |
+| 2026-11-30 | Retry busy reads on Windows | #5 | storage | review-deferral | P3 | low | — | open | **Ready.** Writes retry a file a scanner holds busy (`busyRetryMs`), reads do not; watch for `unavailable` during autosaves on Windows. |
+| 2026-11-30 | lstat-then-write race | #6 | storage | review-deferral | P3 | low | — | parked | **Gated.** Outside the threat model: a local process that swaps a folder for a link between `lstat` and the write already owns the profile. Recorded only. |
+| 2026-11-30 | Rebuild a migration marker that does not parse | #7 | storage | review-deferral | P3 | low | — | open | **Ready.** A marker that does not parse stops `migrateLegacy` for good, and a game shows its note on every start. Set it aside and rebuild it from what the store holds. Reported by another consumer's review. |
+
+## Deferral inbox
+
+### Deferred from: review of storage#1 (2026-11-30)
+
+- Set-aside copies have no list, read or prune path. Folded into the row for #2.
+- IndexedDB `onversionchange` and blocked-open handling. Folded into the row for #3.
+- Concurrent `migrateLegacy` from two tabs. Folded into the row for #4.
+- Windows busy reads. Folded into the row for #5.
+- `lstat`-then-write race. Folded into the row for #6.
