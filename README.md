@@ -181,20 +181,35 @@ const result = await flushPage(win.webContents, 5000); // "flushed" | "none" | "
 older place, such as localStorage, without losing one. Call it at every
 start: a key is copied, read back and compared on one start, and its old
 copy is removed on a later one, but only while the store still holds a value
-for it that reads and that `options.check` (pass the store's own check)
-takes. When the store has lost the value, or the game removed it, the old
-copy may be the last one, so it stays and the result lists the key under
-`missing` until the game writes the key again or removes the old copy
-itself. Each key is tracked in a marker the store keeps
-(`migration/legacy.json`), so a run can stop anywhere and the next one picks
-up. A value the store already holds is never overwritten, and a key cleared
-after it was copied never comes back. Read from the store, and fall back to
-the old place only for a key the result lists as `failed`. The marker keeps
-a digest of what each key was copied from, and an old copy is removed only
-while it still matches: one written again since (by an older build still
-open) stays, and the result lists it under `conflicts`. The marker is
-written through the store, so the store's check must take it. Pass
-`options.markerKey` to keep it under another key.
+for it that reads and that `options.check` takes. The check is required:
+pass the store's own check (a store with none passes `() => true`). Each key
+is tracked in a marker the store keeps (`migration/legacy.json`), so a run
+can stop anywhere and the next one picks up. A value the store already holds
+is never overwritten, and a key cleared after it was copied is never copied
+in again. Read from the store, and fall back to the old place only for a key
+the result lists as `failed`. The marker keeps a digest of what each key was
+copied from, and an old copy is removed only while it still matches: one
+written again since (by an older build still open) stays, and the result
+lists it under `conflicts`. The marker is written through the store, so the
+store's check must take it. Pass `options.markerKey` to keep it under
+another key.
+
+A key under `missing` was copied before, but the store now holds no value
+for it, or one the check refuses. The store cannot tell a save the game
+removed on purpose from one that was lost, so it never deletes the old copy
+then: it may be the only good one. What the game does with it:
+
+- When the game removed the key on purpose (the player deleted the save),
+  remove the old copy too, with the same `source.remove`.
+- Otherwise offer it to the player as a save that can be brought back. To
+  bring it back, write its bytes to the store under its key; the next start
+  then finds a good value and removes the old copy. A marked key is never
+  copied in again by itself, so nothing else brings it back.
+
+Keep the marker through a game's "clear everything": with the marker gone,
+the next start copies every old copy still there (each `missing` and
+`conflicts` key) back in, which brings back saves the player removed. A game
+that clears everything also clears the old place first, or keeps the marker.
 
 ```ts
 const result = await migrateLegacy(

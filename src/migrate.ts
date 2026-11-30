@@ -14,7 +14,7 @@ import type { GameStore, ValueCheck } from "./store.ts";
  *    anything in the old place.
  * 2. On a later start, the old copy of a "copied" key is removed, and the key
  *    is marked "removed", but only while the store holds a value for it that
- *    reads (and that `check`, when given, takes). Otherwise the old copy may
+ *    reads and that `check` takes. Otherwise the old copy may
  *    be the last good one, so it stays and the key is listed in `missing`:
  *    the store cannot tell a save the game removed on purpose from one that
  *    was lost, so it never deletes either way. A game that removed the key on
@@ -22,6 +22,9 @@ import type { GameStore, ValueCheck } from "./store.ts";
  * A key marked once is never copied again, so a retry can never write stale
  * old bytes over a newer value, or bring back a save the game cleared. The
  * marker is written after each key, so an interrupted run loses nothing.
+ * Removing the marker undoes that: the next start copies every old copy still
+ * there back in, so a game keeps the marker through its own "clear
+ * everything" (README, "Moving old saves in").
  *
  * The marker keeps a digest of the old bytes each key was copied from. An old
  * copy is removed only while it still has that digest: one written again
@@ -73,9 +76,10 @@ export interface MigrationResult {
 export interface MigrateOptions {
   /** Where the marker is kept; `DEFAULT_MARKER_KEY` unless given. */
   readonly markerKey?: string;
-  /** The check the game's store uses. A store value it refuses never counts
-   *  as a copy good enough to delete the old one for. */
-  readonly check?: ValueCheck;
+  /** The check the game's store uses, required: a store value it refuses
+   *  never counts as a copy good enough to delete the old one for. A game
+   *  whose store has no check passes `() => true` on purpose. */
+  readonly check: ValueCheck;
 }
 
 /** Where the marker is kept, unless the game names another key. */
@@ -132,16 +136,18 @@ function writeMarker(store: GameStore, key: string, marker: Marker): Promise<voi
 }
 
 /** Moves the old entries one step further; see the module comment. Rejects
- *  only when the marker cannot be read or written, leaving every old copy. */
+ *  when the marker cannot be read or written, leaving every old copy, and
+ *  with a `TypeError` before touching anything when `options.check` is not a
+ *  function. */
 export async function migrateLegacy(
   store: GameStore,
   source: LegacySource,
-  options: MigrateOptions = {},
+  options: MigrateOptions,
 ): Promise<MigrationResult> {
+  const check = options?.check;
+  if (typeof check !== "function") throw new TypeError("migrateLegacy needs the store's check");
   const markerKey = options.markerKey ?? DEFAULT_MARKER_KEY;
-  const check = options.check;
   const good = async (key: string, bytes: Uint8Array) => {
-    if (!check) return true;
     try {
       return (await check(key, bytes)) === true;
     } catch {
