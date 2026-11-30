@@ -103,7 +103,10 @@ the system allows it. A rotating write copies the current file to `.bak` the
 same way first, so a crash leaves each file with its old bytes or its new
 ones. Opening a store removes the temporary files a crash left, which is why
 a key may not end in `.<digits>`. The store walks every path with `lstat`
-and refuses a link or a junction at any step. On Windows a write retries
+and refuses a link or a junction at any step below its folder, and opening
+refuses a store folder that is itself a link or a junction (answered as
+`unavailable`), so a link left at `<root>/<host>` can never hand one game
+another's files. The folders above it may be links. On Windows a write retries
 while a scanner holds the file busy (`busyRetryMs`).
 
 In IndexedDB, one database per game (`vc-storage-<namespace>`) holds
