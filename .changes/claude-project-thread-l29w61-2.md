@@ -6,3 +6,4 @@ package: minor
 - The file store's `remove` of a key that holds nothing succeeds, even when its folder does not exist, instead of failing to sync a folder that is not there.
 - The file store refuses as `unavailable` a store folder that is itself a symbolic link or a junction, so a link left at `<root>/<host>` can never hand one game another's files. The folders above it may still be links.
 - `migrateLegacy` removes an old copy only while the store holds a value for its key that reads and that the new `options.check` takes. Otherwise the old copy may be the last one: it stays, is never copied in again, and the result lists the key under the new `missing`. The marker key moves into the options too (`options.markerKey`).
+- On Windows the file store retries a read, as it does a write, while another program holds the file busy (`busyRetryMs`), so an autosave no longer fails as `io` while a virus scanner reads the save.
