@@ -50,7 +50,8 @@
     "test:browser": "sh scripts/build-lib.sh && node scripts/browser-check.ts",
     "build": "sh scripts/build-lib.sh",
     "prepack": "sh scripts/build-lib.sh",
-    "test:electron": "sh scripts/build-lib.sh && electron scripts/electron-check/main.mjs"
+    "test:electron": "sh scripts/build-lib.sh && electron scripts/electron-check/main.mjs",
+    "test:package": "sh scripts/package-consumer.sh"
   },
   "dependencies": {
     "write-file-atomic": "7.0.1"
