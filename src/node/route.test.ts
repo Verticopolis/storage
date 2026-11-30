@@ -2,6 +2,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { digestOf } from "../digest.ts";
 import { MAX_VALUE_BYTES } from "../keys.ts";
 import { storageRoute } from "./route.ts";
 
@@ -41,8 +42,23 @@ describe("storage route", () => {
     expect(await route.handle({ url: "not a url" } as Request)).toBeNull();
   });
 
-  it("gives an unlisted host no store", async () => {
-    expect((await send("keys", { origin: "app://stranger" }, "stranger"))?.status).toBe(404);
+  it("refuses an unlisted host as unavailable", async () => {
+    const answer = await send("keys", { origin: "app://stranger" }, "stranger");
+    expect(answer?.status).toBe(503);
+    expect(await answer?.json()).toEqual({ code: "unavailable" });
+    expect(answer?.headers.get("X-Storage-Answer")).toBe("1");
+  });
+
+  it("marks every answer it gives as its own", async () => {
+    for (const answer of [
+      await send("value/never", { origin: null }),
+      await send("keys"),
+      await send("keys", { bare: true }),
+      await send("value/A"),
+      await put("marked", new Uint8Array([1])),
+    ]) {
+      expect(answer?.headers.get("X-Storage-Answer")).toBe("1");
+    }
   });
 
   it("round-trips bytes, and answers 404 for a missing value", async () => {
@@ -55,13 +71,28 @@ describe("storage route", () => {
     expect((await send("backup/slot", { origin: null }))?.status).toBe(404);
   });
 
+  it("writes on a condition only while the current value has the digest named", async () => {
+    await put("cond", new Uint8Array([1]));
+    const conditional = (bytes: number[], digest: string) =>
+      send(`value/cond?rotate=1&if=${encodeURIComponent(digest)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: new Uint8Array(bytes),
+      });
+    expect((await conditional([2], "1:0:0"))?.status).toBe(412);
+    expect(new Uint8Array(await ((await send("value/cond")) as Response).arrayBuffer())).toEqual(new Uint8Array([1]));
+    expect((await conditional([2], digestOf(new Uint8Array([1]))))?.status).toBe(204);
+    expect(new Uint8Array(await ((await send("value/cond")) as Response).arrayBuffer())).toEqual(new Uint8Array([2]));
+    expect((await send("value/cond?rotate=1&if=a&if=b", { method: "PUT" }))?.status).toBe(400);
+  });
+
   it("works with no Origin, Sec-Fetch-Site or referrer, the way Electron passes a request", async () => {
     expect((await send("keys", { origin: null }))?.status).toBe(200);
     expect((await put("slot", new Uint8Array([1]), { origin: null }))?.status).toBe(204);
     expect((await send("aside/slot?at=1", { method: "POST", origin: null }))?.status).toBe(204);
     expect((await send("value/slot", { method: "DELETE", origin: null }))?.status).toBe(204);
     const unsure = new Request(url("keys"), { headers: ours });
-    expect((await route.handle(unsure, { origin: null }))?.status).toBe(200);
+    expect((await route.handle(unsure))?.status).toBe(200);
   });
 
   it("refuses every request without the request header, a read included", async () => {
@@ -79,12 +110,10 @@ describe("storage route", () => {
     expect(new Uint8Array(await ((await send("value/kept")) as Response).arrayBuffer())).toEqual(new Uint8Array([1]));
   });
 
-  it("refuses another origin, in the header or from the shell, even for a read", async () => {
+  it("refuses another origin in the header, even for a read", async () => {
     expect((await send("keys", { origin: "app://other" }))?.status).toBe(403);
     expect((await send("keys", { origin: "https://evil.example" }))?.status).toBe(403);
     expect((await send("keys", { origin: "null" }))?.status).toBe(403);
-    const request = new Request(url("keys"), { headers: ours });
-    expect((await route.handle(request, { origin: "app://other" }))?.status).toBe(403);
     expect((await put("slot", new Uint8Array([9]), { origin: "app://other" }))?.status).toBe(403);
   });
 
@@ -97,9 +126,7 @@ describe("storage route", () => {
 
   it("keeps each host in its own folder", async () => {
     await put("mine", new Uint8Array([1]));
-    const theirs = await route.handle(new Request(url("value/mine", "other"), { headers: ours }), {
-      origin: "app://other",
-    });
+    const theirs = await route.handle(new Request(url("value/mine", "other"), { headers: ours }));
     expect(theirs?.status).toBe(404);
     expect((await readdir(root)).sort()).toEqual(["game", "other"]);
   });

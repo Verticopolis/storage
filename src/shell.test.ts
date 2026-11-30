@@ -10,7 +10,7 @@ import {
   StorageUnavailableError,
 } from "./errors.ts";
 import { storageRoute } from "./node/route.ts";
-import { CLOSE_HOOK, CLOSE_SCRIPT } from "./protocol.ts";
+import { ANSWER_HEADER, CLOSE_HOOK, CLOSE_SCRIPT } from "./protocol.ts";
 import { openShellStore } from "./shell.ts";
 import type { StoreOptions } from "./store.ts";
 import { storeContract } from "./tests/contract.ts";
@@ -23,6 +23,7 @@ const hook = Symbol.for(CLOSE_HOOK);
 const holder = globalThis as unknown as Record<symbol, unknown>;
 afterEach(() => {
   delete holder[hook];
+  delete holder[Symbol.for(`${CLOSE_HOOK}.hooks`)];
 });
 
 // Each contract store is its own host, so each gets its own folder.
@@ -34,8 +35,19 @@ storeContract("shell over the route", async (name: string, options?: StoreOption
   return openShellStore({ ...options, origin, fetch: routeFetch(route, origin) });
 });
 
-const answering = (status: number, body?: unknown) =>
-  vi.fn(async () => (body === undefined ? new Response(null, { status }) : Response.json(body, { status })));
+/** An answer as the route gives one, marked as its own. */
+function routeAnswer(status: number, body?: unknown, bytes?: Uint8Array): Response {
+  const headers = { [ANSWER_HEADER]: "1" };
+  if (bytes) {
+    return new Response(bytes as BodyInit, {
+      status,
+      headers: { ...headers, "Content-Type": "application/octet-stream" },
+    });
+  }
+  return body === undefined ? new Response(null, { status, headers }) : Response.json(body, { status, headers });
+}
+
+const answering = (status: number, body?: unknown) => vi.fn(async () => routeAnswer(status, body));
 
 describe("shell store", () => {
   it("rejects with StorageUnavailableError when the shell does not answer", async () => {
@@ -70,7 +82,7 @@ describe("shell store", () => {
     );
     // A backup to restore, then a restore the shell says it does not know.
     const restore404 = vi.fn(async (url: RequestInfo | URL) =>
-      String(url).includes("/backup/") ? new Response(new Uint8Array([1])) : new Response(null, { status: 404 }),
+      String(url).includes("/backup/") ? routeAnswer(200, undefined, new Uint8Array([1])) : routeAnswer(404),
     );
     await expect(openShellStore({ origin: "app://g", fetch: restore404 }).restoreBackup("a")).rejects.toBeInstanceOf(
       StorageIoError,
@@ -79,13 +91,44 @@ describe("shell store", () => {
       StorageIoError,
     );
     const odd = vi.fn(async (url: RequestInfo | URL) =>
-      String(url).includes("/backup/") ? new Response(new Uint8Array([1])) : Response.json({ restored: "yes" }),
+      String(url).includes("/backup/")
+        ? routeAnswer(200, undefined, new Uint8Array([1]))
+        : routeAnswer(200, { restored: "yes" }),
     );
-    expect(await openShellStore({ origin: "app://g", fetch: odd }).restoreBackup("a")).toBe(false);
+    await expect(openShellStore({ origin: "app://g", fetch: odd }).restoreBackup("a")).rejects.toBeInstanceOf(
+      StorageIoError,
+    );
+    // A value that is not bytes, and a write answered as if it were a read.
+    await expect(openShellStore({ origin: "app://g", fetch: answering(200, [1]) }).read("a")).rejects.toBeInstanceOf(
+      StorageIoError,
+    );
+    await expect(
+      openShellStore({ origin: "app://g", fetch: answering(200) }).write("a", new Uint8Array([1])),
+    ).rejects.toBeInstanceOf(StorageIoError);
+  });
+
+  it("never takes an answer the route did not give, so no save is lost to a missing route", async () => {
+    // A shell that never mounted the route answers from its file server.
+    const files = vi.fn(async () => new Response(null, { status: 404 }));
+    const store = openShellStore({ origin: "app://g", fetch: files });
+    await expect(store.write("a", new Uint8Array([1]))).rejects.toBeInstanceOf(StorageUnavailableError);
+    await expect(store.read("a")).rejects.toBeInstanceOf(StorageUnavailableError);
+    await expect(store.remove("a")).rejects.toBeInstanceOf(StorageUnavailableError);
+    const ok = vi.fn(async () => new Response(null, { status: 204 }));
+    await expect(
+      openShellStore({ origin: "app://g", fetch: ok }).write("a", new Uint8Array([1])),
+    ).rejects.toBeInstanceOf(StorageUnavailableError);
+  });
+
+  it("is unavailable on a host the route keeps no store for", async () => {
+    const route = storageRoute({ root, hosts: ["listed"] });
+    const store = openShellStore({ origin: "app://unlisted", fetch: routeFetch(route, "app://unlisted") });
+    await expect(store.write("a", new Uint8Array([1]))).rejects.toBeInstanceOf(StorageUnavailableError);
+    await expect(store.read("a")).rejects.toBeInstanceOf(StorageUnavailableError);
   });
 
   it("sends the bytes as they are, to the page's own origin, never cached", async () => {
-    const fetch = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 204 }));
+    const fetch = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => routeAnswer(204));
     vi.stubGlobal("location", { origin: "app://my-game" });
     try {
       const store = openShellStore({ fetch: fetch as typeof globalThis.fetch });
@@ -107,7 +150,7 @@ describe("shell store", () => {
       order.push("write started");
       await new Promise<void>((resolve) => (land = resolve));
       order.push("write landed");
-      return new Response(null, { status: 204 });
+      return routeAnswer(204);
     });
     const store = openShellStore({
       origin: "app://game",
@@ -128,23 +171,42 @@ describe("shell store", () => {
     expect(await ((0, eval)(CLOSE_SCRIPT) as Promise<boolean>)).toBe(false);
   });
 
-  it("runs every store's hook in order, and still flushes when the last save throws", async () => {
-    const flushed: string[] = [];
-    const ok = vi.fn(async () => {
-      flushed.push("first");
-      return new Response(null, { status: 204 });
-    });
-    const one = openShellStore({ origin: "app://one", fetch: ok });
-    void one.write("a", new Uint8Array([1]));
-    const two = openShellStore({
-      origin: "app://two",
+  it("runs every store's hook in order, even after one fails, then fails with them", async () => {
+    const ran: string[] = [];
+    const one = openShellStore({
+      origin: "app://one",
       fetch: answering(204),
       beforeClose: () => {
+        ran.push("one");
         throw new Error("save failed");
       },
     });
-    void two;
-    await expect((0, eval)(CLOSE_SCRIPT) as Promise<boolean>).rejects.toThrow("save failed");
-    expect(flushed).toEqual(["first"]);
+    const two = openShellStore({
+      origin: "app://two",
+      fetch: vi.fn(async () => {
+        ran.push("two wrote");
+        return routeAnswer(204);
+      }),
+      beforeClose: async () => {
+        ran.push("two");
+        void two.write("a", new Uint8Array([1]));
+      },
+    });
+    void one;
+    await expect((0, eval)(CLOSE_SCRIPT) as Promise<boolean>).rejects.toBeInstanceOf(AggregateError);
+    expect(ran).toEqual(["one", "two", "two wrote"]);
+  });
+
+  it("lets a closed store go: its hook no longer runs, and later calls are refused", async () => {
+    const ran: string[] = [];
+    const old = openShellStore({ origin: "app://g", fetch: answering(204), beforeClose: () => void ran.push("old") });
+    const fresh = openShellStore({ origin: "app://g", fetch: answering(204), beforeClose: () => void ran.push("new") });
+    await old.close();
+    await old.close();
+    await expect(old.write("a", new Uint8Array([1]))).rejects.toBeInstanceOf(StorageUnavailableError);
+    await expect(old.read("a")).rejects.toBeInstanceOf(StorageUnavailableError);
+    expect(await ((0, eval)(CLOSE_SCRIPT) as Promise<boolean>)).toBe(true);
+    expect(ran).toEqual(["new"]);
+    void fresh;
   });
 });

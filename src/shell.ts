@@ -1,5 +1,5 @@
 import { errorFor, StorageError, StorageIoError, StorageUnavailableError } from "./errors.ts";
-import { BYTES_TYPE, CLOSE_HOOK, REQUEST_HEADER, ROUTE_PREFIX } from "./protocol.ts";
+import { ANSWER_HEADER, BYTES_TYPE, CLOSE_HOOK, REQUEST_HEADER, ROUTE_PREFIX } from "./protocol.ts";
 import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
 
 /**
@@ -41,7 +41,11 @@ class ShellAdapter implements StorageAdapter {
     this.base = base;
   }
 
-  private async send(path: string, init: RequestInit = {}): Promise<Response> {
+  /** Sends a request and answers the route's reply when its status is one
+   *  of `expected`. A reply that is not the route's (no route mounted, the
+   *  window going) is `StorageUnavailableError`; the route's refusal is its
+   *  own error. */
+  private async send(path: string, expected: readonly number[], init: RequestInit = {}): Promise<Response> {
     let response: Response;
     try {
       const headers = new Headers(init.headers);
@@ -51,13 +55,16 @@ class ShellAdapter implements StorageAdapter {
       // The shell did not answer at all: no route, or the window is going.
       throw new StorageUnavailableError();
     }
-    if (!response.ok && response.status !== 404) throw await refusal(response);
-    return response;
+    if (response.headers.get(ANSWER_HEADER) !== "1") throw new StorageUnavailableError();
+    if (expected.includes(response.status)) return response;
+    if (response.ok) throw new StorageIoError();
+    throw await refusal(response);
   }
 
   private async bytes(path: string): Promise<Uint8Array | null> {
-    const response = await this.send(path);
+    const response = await this.send(path, [200, 404]);
     if (response.status === 404) return null;
+    if (response.headers.get("Content-Type") !== BYTES_TYPE) throw new StorageIoError();
     return new Uint8Array(await response.arrayBuffer());
   }
 
@@ -69,33 +76,34 @@ class ShellAdapter implements StorageAdapter {
     return this.bytes(`backup/${key}`);
   }
 
-  async put(key: string, bytes: Uint8Array, rotate: boolean): Promise<void> {
-    await this.send(`value/${key}?rotate=${rotate ? 1 : 0}`, {
+  async put(key: string, bytes: Uint8Array, rotate: boolean, ifCurrent?: string): Promise<boolean> {
+    const condition = ifCurrent === undefined ? "" : `&if=${encodeURIComponent(ifCurrent)}`;
+    const response = await this.send(`value/${key}?rotate=${rotate ? 1 : 0}${condition}`, [204, 412], {
       method: "PUT",
       headers: { "Content-Type": BYTES_TYPE },
       body: bytes as BodyInit,
     });
+    return response.status === 204;
   }
 
   async setAside(key: string, at: number): Promise<void> {
-    await this.send(`aside/${key}?at=${at}`, { method: "POST" });
+    await this.send(`aside/${key}?at=${at}`, [204], { method: "POST" });
   }
 
   async restore(key: string, at: number): Promise<boolean> {
-    const response = await this.send(`restore/${key}?at=${at}`, { method: "POST" });
-    if (response.status === 404) throw new StorageIoError();
-    const body = (await response.json()) as { restored?: unknown };
-    return body.restored === true;
+    const response = await this.send(`restore/${key}?at=${at}`, [200], { method: "POST" });
+    const body = (await response.json().catch(() => null)) as { restored?: unknown } | null;
+    if (typeof body?.restored !== "boolean") throw new StorageIoError();
+    return body.restored;
   }
 
   async delete(key: string): Promise<void> {
-    await this.send(`value/${key}`, { method: "DELETE" });
+    await this.send(`value/${key}`, [204], { method: "DELETE" });
   }
 
   async list(): Promise<string[]> {
-    const response = await this.send("keys");
-    if (response.status === 404) throw new StorageIoError();
-    const keys: unknown = await response.json();
+    const response = await this.send("keys", [200]);
+    const keys: unknown = await response.json().catch(() => null);
     if (!Array.isArray(keys) || !keys.every((k) => typeof k === "string")) throw new StorageIoError();
     return keys;
   }
@@ -103,35 +111,58 @@ class ShellAdapter implements StorageAdapter {
 
 type CloseHook = () => Promise<void>;
 
-/** Adds `hook` to the page's close hooks, which the shell runs in order. */
-function addCloseHook(hook: CloseHook): void {
-  const name = Symbol.for(CLOSE_HOOK);
-  const holder = globalThis as unknown as Record<symbol, CloseHook | undefined>;
-  const before = holder[name];
-  holder[name] = before
-    ? async () => {
-        await before();
-        await hook();
+/** The page's close hooks, kept on `globalThis` so every copy of this
+ *  package loaded in the page shares them. */
+function closeHooks(): Set<CloseHook> {
+  const holder = globalThis as unknown as Record<symbol, unknown>;
+  const name = Symbol.for(`${CLOSE_HOOK}.hooks`);
+  let hooks = holder[name] as Set<CloseHook> | undefined;
+  if (!hooks) {
+    hooks = new Set();
+    holder[name] = hooks;
+    const all = hooks;
+    // The shell calls this one function. Every hook runs, in the order the
+    // stores opened, even when one before it fails; then it fails with them.
+    holder[Symbol.for(CLOSE_HOOK)] = async () => {
+      const errors: unknown[] = [];
+      for (const hook of [...all]) {
+        try {
+          await hook();
+        } catch (error) {
+          errors.push(error);
+        }
       }
-    : hook;
+      if (errors.length > 0) throw new AggregateError(errors, "a close hook failed");
+    };
+  }
+  return hooks;
 }
 
 /**
  * Opens the page's store in its shell. Every call rejects with
  * `StorageUnavailableError` when the shell does not answer, so a game can
- * tell the player saving is off rather than lose saves quietly.
+ * tell the player saving is off rather than lose saves quietly. `close()`
+ * removes the store's close hook.
  */
 export function openShellStore(options: ShellStoreOptions = {}): GameStore {
   const fetchFn = options.fetch ?? globalThis.fetch.bind(globalThis);
   const origin = options.origin ?? globalThis.location.origin;
   const store = createGameStore(new ShellAdapter(fetchFn, origin + ROUTE_PREFIX), options);
   const beforeClose = options.beforeClose;
-  addCloseHook(async () => {
+  const hooks = closeHooks();
+  const hook: CloseHook = async () => {
     try {
       await beforeClose?.();
     } finally {
       await store.flush();
     }
-  });
-  return store;
+  };
+  hooks.add(hook);
+  return {
+    ...store,
+    close: async () => {
+      hooks.delete(hook);
+      await store.close();
+    },
+  };
 }
