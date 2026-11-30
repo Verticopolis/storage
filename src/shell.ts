@@ -1,5 +1,5 @@
 import { errorFor, StorageError, StorageIoError, StorageUnavailableError } from "./errors.ts";
-import { BYTES_TYPE, CLOSE_HOOK, ROUTE_PREFIX } from "./protocol.ts";
+import { BYTES_TYPE, CLOSE_HOOK, REQUEST_HEADER, ROUTE_PREFIX } from "./protocol.ts";
 import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
 
 /**
@@ -44,7 +44,9 @@ class ShellAdapter implements StorageAdapter {
   private async send(path: string, init: RequestInit = {}): Promise<Response> {
     let response: Response;
     try {
-      response = await this.fetchFn(this.base + path, { ...init, cache: "no-store" });
+      const headers = new Headers(init.headers);
+      headers.set(REQUEST_HEADER, "1");
+      response = await this.fetchFn(this.base + path, { ...init, headers, cache: "no-store" });
     } catch {
       // The shell did not answer at all: no route, or the window is going.
       throw new StorageUnavailableError();

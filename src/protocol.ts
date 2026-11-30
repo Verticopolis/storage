@@ -17,7 +17,18 @@ import type { StorageErrorCode } from "./errors.ts";
  * | GET    keys                      | list        | 200 JSON array of keys      |
  *
  * A refusal answers JSON `{"code": <StorageErrorCode>}` with the status below.
+ *
+ * Every request carries `REQUEST_HEADER: 1`. A shell's protocol handler cannot
+ * count on knowing who sent a request: Electron 45 passes it no `Origin`, no
+ * `Sec-Fetch-Site` and no referrer, even for a same-origin write. The header
+ * stands in: a page on another origin cannot send it, because a custom header
+ * makes its fetch a CORS request, which a shell scheme without the
+ * `corsEnabled` privilege blocks before the handler sees it, and the requests
+ * that skip CORS (a `no-cors` fetch, a form, an image) cannot carry one.
  */
+
+/** The header every storage request carries, with the value `1`. */
+export const REQUEST_HEADER = "X-Storage-Request";
 
 /** Every storage request's path starts with this. */
 export const ROUTE_PREFIX = "/api/storage/v1/";
