@@ -1,4 +1,5 @@
 import { StorageError, StorageIoError } from "./errors.ts";
+import { digestOf } from "./digest.ts";
 import type { GameStore } from "./store.ts";
 
 /**
@@ -16,6 +17,14 @@ import type { GameStore } from "./store.ts";
  * A key marked once is never copied again, so a retry can never write stale
  * old bytes over a newer value, or bring back a save the game cleared. The
  * marker is written after each key, so an interrupted run loses nothing.
+ *
+ * The marker keeps a digest of the old bytes each key was copied from. An old
+ * copy is removed only while it still has that digest: one written again
+ * after the copy (by an older build, or a tab still open on one) is left
+ * where it is and listed in `conflicts`, for the game to decide about.
+ *
+ * The marker is written through the store like any value, so the store's
+ * `check` must take it (see `ValueCheck`).
  *
  * To read without two sources of truth: the store wins whenever it holds a
  * value. A game falls back to its old place only for a key listed in
@@ -45,17 +54,26 @@ export interface MigrationResult {
   readonly removed: readonly string[];
   /** Keys this run could not copy; their old copies stay, and the next start tries again. */
   readonly failed: readonly string[];
+  /** Keys whose old copy changed after it was copied: it stays where it is,
+   *  and the store keeps what it holds. Listed again on every start until the
+   *  game removes the old copy itself. */
+  readonly conflicts: readonly string[];
 }
 
 /** Where the marker is kept, unless the game names another key. */
 export const DEFAULT_MARKER_KEY = "migration/legacy.json";
 
-type KeyState = { readonly state: "copied"; readonly run: number } | { readonly state: "removed" };
+type KeyState =
+  | { readonly state: "copied"; readonly run: number; readonly digest: string }
+  | { readonly state: "removed"; readonly digest: string };
 
 interface Marker {
   readonly run: number;
+  /** By key, with no prototype, so any key a game uses is just a key. */
   readonly keys: Record<string, KeyState>;
 }
+
+const own = (keys: Record<string, KeyState>, key: string) => (Object.hasOwn(keys, key) ? keys[key] : undefined);
 
 function same(a: Uint8Array, b: Uint8Array): boolean {
   if (a.byteLength !== b.byteLength) return false;
@@ -65,9 +83,10 @@ function same(a: Uint8Array, b: Uint8Array): boolean {
 
 function parseState(value: unknown): KeyState | null {
   if (!value || typeof value !== "object") return null;
-  const { state, run } = value as { state?: unknown; run?: unknown };
-  if (state === "removed") return { state };
-  if (state === "copied" && Number.isSafeInteger(run)) return { state, run: run as number };
+  const { state, run, digest } = value as { state?: unknown; run?: unknown; digest?: unknown };
+  if (typeof digest !== "string") return null;
+  if (state === "removed") return { state, digest };
+  if (state === "copied" && Number.isSafeInteger(run)) return { state, run: run as number, digest };
   return null;
 }
 
@@ -76,12 +95,12 @@ function parseState(value: unknown): KeyState | null {
  *  values, so the run stops instead. */
 async function readMarker(store: GameStore, key: string): Promise<Marker> {
   const bytes = await store.read(key);
-  if (!bytes) return { run: 0, keys: {} };
+  if (!bytes) return { run: 0, keys: Object.create(null) as Record<string, KeyState> };
   const raw: unknown = JSON.parse(new TextDecoder().decode(bytes));
   if (!raw || typeof raw !== "object") throw new StorageIoError();
   const { run, keys } = raw as { run?: unknown; keys?: unknown };
   if (!Number.isSafeInteger(run) || !keys || typeof keys !== "object") throw new StorageIoError();
-  const parsed: Record<string, KeyState> = {};
+  const parsed = Object.create(null) as Record<string, KeyState>;
   for (const [k, v] of Object.entries(keys)) {
     const state = parseState(v);
     if (!state) throw new StorageIoError();
@@ -108,22 +127,28 @@ export async function migrateLegacy(
     throw error instanceof StorageError ? error : new StorageIoError();
   }
   const run = marker.run + 1;
-  const keys = { ...marker.keys };
+  const keys = marker.keys;
   const save = () => writeMarker(store, markerKey, { run, keys });
   await save();
 
   const copied: string[] = [];
   const removed: string[] = [];
   const failed: string[] = [];
+  const conflicts: string[] = [];
   for (const entry of await source.entries()) {
     if (entry.key === markerKey) continue;
-    const known = keys[entry.key];
+    const known = own(keys, entry.key);
     if (known?.state === "removed" || (known?.state === "copied" && known.run < run)) {
       // Copied on an earlier start (or removed before and back again): the
-      // store has the newer value, so only the old copy goes.
+      // store has the newer value, so only the old copy goes, and only while
+      // it is still the bytes that were copied.
+      if (digestOf(entry.bytes) !== known.digest) {
+        conflicts.push(entry.key);
+        continue;
+      }
       try {
         await source.remove(entry.key);
-        keys[entry.key] = { state: "removed" };
+        keys[entry.key] = { state: "removed", digest: known.digest };
         await save();
         removed.push(entry.key);
       } catch {
@@ -142,12 +167,12 @@ export async function migrateLegacy(
           throw new StorageIoError();
         }
       }
-      keys[entry.key] = { state: "copied", run };
+      keys[entry.key] = { state: "copied", run, digest: digestOf(entry.bytes) };
       await save();
       copied.push(entry.key);
     } catch {
       failed.push(entry.key);
     }
   }
-  return { copied, removed, failed };
+  return { copied, removed, failed, conflicts };
 }
