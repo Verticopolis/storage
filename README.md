@@ -1,4 +1,211 @@
 # @verticopolis/storage
 
-Async, binary-first save storage for games. The package is being built; the
-first pull request carries the code, the tests and the full README.
+Async, binary-first save storage for games. Each game gets its own store of
+keys and bytes. Every write is atomic and keeps the value it replaced as a
+backup, and calls run one at a time, in order. The package never decodes a
+value: a game owns its file names, formats and migrations. It knows no game,
+no engine and no framework.
+
+| Entry point                       | Runs in                         | Keeps values in                          |
+| --------------------------------- | ------------------------------- | ---------------------------------------- |
+| `@verticopolis/storage`           | anywhere                        | memory (`memoryStore`), for tests        |
+| `@verticopolis/storage/indexeddb` | a browser                       | IndexedDB, one database per game         |
+| `@verticopolis/storage/shell`     | a page inside a desktop shell   | the shell's main process, over its route |
+| `@verticopolis/storage/node`      | the shell's main process (Node) | files, one folder per game               |
+
+The core entry point also holds the contract (`GameStore`, `StorageAdapter`),
+the key rules, the errors and the legacy migration. MIT licensed. Its one
+runtime dependency is [write-file-atomic](https://github.com/npm/write-file-atomic),
+used by `/node` only.
+
+```sh
+npm install @verticopolis/storage
+```
+
+## The store
+
+```ts
+interface GameStore {
+  read(key: string): Promise<Uint8Array | null>;
+  readBackup(key: string): Promise<Uint8Array | null>;
+  write(key: string, bytes: Uint8Array): Promise<void>;
+  remove(key: string): Promise<void>; // the value and its backup
+  restoreBackup(key: string): Promise<boolean>;
+  keys(prefix?: string): Promise<string[]>; // sorted
+  flush(): Promise<void>; // settles after every earlier call
+}
+```
+
+- **Atomic.** An interrupted write leaves the old value. The file store
+  writes a temporary file beside the target, syncs it, renames it and syncs
+  the folder; IndexedDB puts the value and its backup in one strict
+  transaction.
+- **A backup.** Each write moves the value it replaces to the key's backup.
+  `restoreBackup` puts the backup back after copying the current value aside
+  under a name of its own, which the store never deletes.
+- **A check.** Pass `check(key, bytes)` to have bad bytes refused: a write of
+  bytes it refuses rejects with `StorageInvalidError` and writes nothing; a
+  current value it refuses is set aside instead of becoming the backup; and a
+  backup it refuses is never restored. For a save, the check reads its header
+  and its payload.
+- **In order.** Calls run one at a time, in the order they were made. A write
+  that has not started, and is still the last call queued, takes the bytes of
+  a newer write to the same key, so a burst of autosaves writes once. Any
+  call in between keeps them apart.
+- **Binary.** Values are `Uint8Array`s and travel as they are, never as base64
+  or text. A store keeps its own copy of what it is given. The largest value
+  is 64 MiB (`MAX_VALUE_BYTES`).
+
+### Keys
+
+A key is also a file path, so it is kept to what Windows, macOS and Linux
+store alike: lowercase letters, digits, `.`, `_` and `-`, in at most three
+`/`-separated segments of up to 64 characters, 128 in all. A segment starts
+with a letter or digit, does not end in `.`, holds no `..`, is not a Windows
+device name (`con`, `nul`, `com1`, `lpt1` and the rest, with or without an
+extension), and does not end the way the store's own files do (`.bak`,
+`.unreadable-<n>`, `.<digits>`). `isKey` and `checkKey` apply the rules.
+
+```ts
+"autosave/slot-1.sav"; // a key
+"progress.json"; // a key
+"Saves/One.sav"; // not a key: uppercase
+"con.txt"; // not a key: a Windows device name
+```
+
+### Errors
+
+Every rejection is a `StorageError` with a stable `code` and a fixed message
+that never holds a path, a key or the bytes, so it is safe to log:
+
+| Code          | Error                     | When                                              |
+| ------------- | ------------------------- | ------------------------------------------------- |
+| `full`        | `StorageFullError`        | the disk or the browser's quota has no room       |
+| `unavailable` | `StorageUnavailableError` | no IndexedDB, a read-only folder, no shell answer |
+| `key`         | `StorageKeyError`         | a key that breaks the rules, or names a folder    |
+| `too-large`   | `StorageTooLargeError`    | a value over `MAX_VALUE_BYTES`                    |
+| `invalid`     | `StorageInvalidError`     | the `check` refused the bytes                     |
+| `io`          | `StorageIoError`          | anything else                                     |
+
+A game turns the code into words for the player, such as "Saving is off: the
+disk is full."
+
+## In a browser
+
+```ts
+import { openIndexedDbStore } from "@verticopolis/storage/indexeddb";
+
+const store = await openIndexedDbStore("my-game", { check: isGoodSave });
+await store.write("autosave/slot-1.sav", bytes);
+```
+
+The namespace is lowercase letters, digits and `-`. Where Web Locks exist,
+every change takes a lock named after it, so two tabs never interleave a
+write and its backup. The store asks the browser once to keep its data
+persistent. It rejects with `StorageUnavailableError` where IndexedDB is
+missing or refused (some private windows).
+
+## In a desktop shell
+
+The page and the main process each take half. The page names no folder and
+no game: the main process takes both from the address the request came to.
+
+```ts
+// The page (no preload, sandboxed, CSP connect-src 'self').
+import { openShellStore } from "@verticopolis/storage/shell";
+
+const store = openShellStore({ check: isGoodSave, beforeClose: () => saveNow() });
+```
+
+```ts
+// The main process (Electron shown; any shell with a protocol handler works).
+import { flushPage, storageRoute } from "@verticopolis/storage/node";
+
+const route = storageRoute({ root: join(app.getPath("userData"), "storage"), hosts: ["my-game"] });
+protocol.handle("app", async (request) => (await route.handle(request)) ?? serveAppFile(request));
+
+// Before closing, reloading or leaving a page, and before quitting:
+const result = await flushPage(win.webContents, 5000); // "flushed" | "none" | "timeout" | "failed"
+```
+
+- The route answers only requests for a listed host, under
+  `/api/storage/v1/`, carrying the `X-Storage-Request: 1` header the shell
+  store sends. It checks the origin when the shell or the browser names one,
+  then the method, the key, the query, the type and the size before it
+  touches a file, and refuses a body over the cap before reading it in full.
+  `src/protocol.ts` has the requests.
+- Each host gets a file store at `<root>/<host>/`, and its requests run one
+  at a time whichever window sends them. Run one shell process per
+  `root`: Electron's `app.requestSingleInstanceLock()` does that.
+- `flushPage` runs the page's close hooks (its `beforeClose`, then every
+  queued write) and waits at most the given time. Call it, then close.
+
+## Moving old saves in
+
+`migrateLegacy(store, source)` moves a game's saves out of an older place,
+such as localStorage, without losing one. Call it at every start: a key is
+copied, read back and compared on one start, and its old copy is removed on
+a later one. Each key is tracked in a marker the store keeps
+(`migration/legacy.json`), so a run can stop anywhere and the next one picks
+up. A value the store already holds is never overwritten, and a key cleared
+after it was copied never comes back. Read from the store, and fall back to
+the old place only for a key the result lists as `failed`.
+
+```ts
+const result = await migrateLegacy(store, {
+  entries: () => oldSlots().map((slot) => ({ key: `autosave/${slot.id}.sav`, bytes: decode(slot) })),
+  remove: (key) => localStorage.removeItem(oldNameFor(key)),
+});
+```
+
+## Checks
+
+```sh
+npm ci
+npm run typecheck
+npm run lint
+npm run format:check    # npm run format fixes it
+npm run test:coverage   # unit tests; coverage thresholds in vitest.config.ts
+npm run build           # lib/
+npm run test:package    # the packed tarball, installed and imported in an empty project
+npm run test:electron   # the route in the pinned Electron (xvfb-run on Linux)
+npm run test:browser    # the IndexedDB store in Chromium (Playwright)
+```
+
+Every store runs one shared contract (`src/tests/contract.ts`): the memory
+store, IndexedDB (through fake-indexeddb), the file store, and the shell
+store talking to a real route. The file store's tests also kill a writing
+child process partway through and check that every file holds its old bytes
+or its new ones. CI runs the unit tests on Linux, Windows and macOS.
+
+## Releasing
+
+A pull request that changes what the package ships adds a change note under
+[`.changes/`](.changes/README.md), named after its branch, with its level
+in standard SemVer: **major** for a breaking change to an export, the key
+rules, the protocol or what a store keeps on disk, **minor** for a new export
+or option, **patch** for a fix, and `none` for a change that ships nothing
+new. The **Change notes** check requires one when a pull request changes what
+the package ships, and refuses a feature pull request that changes the
+version or the changelog's version sections.
+
+**Cut release** (`.github/workflows/cut-release.yml`) opens the release PR:
+run it from the Actions tab on `main`. It takes the highest level among the
+change notes, raises `version` with `npm version`, writes the notes into a
+new section of `CHANGELOG.md`, deletes them, and opens the "Release storage
+<version>" PR. While the package is 0.x, a **major** note raises the minor
+version. The PR comes from the workflow token, which starts no checks, so
+start them with the run button on the PR, or close and reopen it.
+
+When the release PR merges, **Release storage**
+(`.github/workflows/release.yml`) packs that commit, tags `v<version>`,
+publishes the GitHub release with the changelog section, the tarball and its
+checksum, and then publishes that tarball to npm with a provenance
+statement. Only the npm publish waits on the `registry` environment, which
+only the owner approves. npm publishing uses trusted publishing, so no npm
+token is stored anywhere.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rules. Pull requests and issues
+open here.
