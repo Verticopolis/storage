@@ -48,7 +48,7 @@ sequenceDiagram
   S->>S: checkKey, checkSize, copy bytes
   S->>Q: addWrite (folds into the last waiting write to the same key)
   Q->>S: run with every folded caller's bytes, when every earlier call is done
-  S->>S: check each caller's bytes (a throw is a refusal);<br/>refused callers get StorageInvalidError, the newest taken is written
+  S->>S: check the newest bytes, then older ones only while refused (a throw is a refusal);<br/>callers newer than the bytes taken get StorageInvalidError, the rest settle with the write
   opt this store wrote the current value after checking it
     S->>A: put(key, bytes, rotate = true, ifCurrent = its digest)
     Note over A: lands only while the current value is still that one

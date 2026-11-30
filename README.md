@@ -58,11 +58,15 @@ interface GameStore {
 - **In order.** Calls run one at a time, in the order they were made. A write
   that has not started, and is still the last call queued, takes in a newer
   write to the same key, so a burst of autosaves writes once: the newest
-  bytes the check takes are written, and each caller settles on its own
-  bytes. Any call in between keeps them apart.
+  bytes the check takes are written. The check runs on the newest bytes
+  first, and on older ones only while it refuses, so a burst costs one check.
+  A caller newer than the bytes written rejects with `StorageInvalidError`;
+  the rest settle with the write that lands. Any call in between keeps them
+  apart.
 - **Closing.** `close()` finishes every call made before it and lets go of
   what the store holds (a database connection, a shell's close hook). Later
-  calls reject with `StorageUnavailableError`.
+  calls reject with `StorageUnavailableError`, and a second `close()` settles
+  with the first.
 - **Binary.** Values are `Uint8Array`s and travel as they are, never as base64
   or text. A store keeps its own copy of what it is given. The largest value
   is 64 MiB (`MAX_VALUE_BYTES`).

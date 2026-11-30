@@ -11,9 +11,11 @@ import { Queue, type WriteOutcome } from "./queue.ts";
  * Calls run one at a time, in the order they were made, so a read sees every
  * write made before it and two autosaves never overlap. A write that has not
  * started yet, and is still the last call queued, takes in a newer write to
- * the same key, and only the newest bytes the `check` takes are written. Each
- * caller settles on its own bytes: one the `check` refuses rejects with
- * `StorageInvalidError`, and the others settle when the write lands. Any other
+ * the same key, and only the newest bytes the `check` takes are written. The
+ * check runs on the newest bytes first and on older ones only while it
+ * refuses: a caller newer than the bytes written rejects with
+ * `StorageInvalidError`, and the rest settle with the write that lands (an
+ * older caller's bytes are replaced by newer good ones either way). Any other
  * call in between keeps the two writes apart.
  */
 export interface GameStore {
@@ -107,6 +109,7 @@ export function createGameStore(adapter: StorageAdapter, options: StoreOptions =
   const check = options.check;
   const now = options.now ?? Date.now;
   let closed = false;
+  let closing: Promise<void> | undefined;
   // The digest of each key's current value when this store wrote it after
   // checking it. The next write rotates it into the backup without reading
   // and checking it again, on the condition that it is still that value (so
@@ -141,11 +144,11 @@ export function createGameStore(adapter: StorageAdapter, options: StoreOptions =
     await adapter.put(key, bytes, true);
   }
 
-  /** Writes the newest of `all` the check takes; one outcome per caller. */
+  /** Writes the newest of `all` the check takes, checking from the newest
+   *  back; one outcome per caller. */
   async function putNewest(key: string, all: readonly Uint8Array[]): Promise<WriteOutcome[]> {
-    const taken: boolean[] = [];
-    for (const bytes of all) taken.push(await good(key, bytes));
-    const newest = taken.lastIndexOf(true);
+    let newest = all.length - 1;
+    while (newest >= 0 && !(await good(key, all[newest] as Uint8Array))) newest--;
     if (newest < 0) return all.map(() => new StorageInvalidError());
     let outcome: WriteOutcome = null;
     try {
@@ -156,7 +159,7 @@ export function createGameStore(adapter: StorageAdapter, options: StoreOptions =
       known.delete(key);
       outcome = error;
     }
-    return taken.map((ok) => (ok ? outcome : new StorageInvalidError()));
+    return all.map((_, i) => (i > newest ? new StorageInvalidError() : outcome));
   }
 
   async function restore(key: string): Promise<boolean> {
@@ -191,10 +194,10 @@ export function createGameStore(adapter: StorageAdapter, options: StoreOptions =
       return queued(null, async () => (await adapter.list()).filter((key) => key.startsWith(prefix)).sort());
     },
     flush: () => queued(null, async () => undefined),
-    close: async () => {
-      if (closed) return;
+    close: () => {
       closed = true;
-      await queue.add(null, async () => adapter.close?.());
+      closing ??= queue.add(null, async () => adapter.close?.());
+      return closing;
     },
   };
 }
