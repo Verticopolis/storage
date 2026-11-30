@@ -123,8 +123,10 @@ export function createGameStore(adapter: StorageAdapter, options: StoreOptions =
   // The digest of each key's current value when this store wrote it after
   // checking it. The next write rotates it into the backup without reading
   // and checking it again, on the condition that it is still that value (so
-  // another store's write in between is caught). A remove, a restore or a
-  // failed write forgets the key; the first write to a key always checks.
+  // another store's write in between is caught). A landed restore keeps the
+  // backup's digest, since the value is now that backup, checked. A remove,
+  // a restore that did not land or a failed write forgets the key; the first
+  // write to a key always checks.
   const known = new Map<string, string>();
 
   const good = async (key: string, bytes: Uint8Array) => {
@@ -182,7 +184,11 @@ export function createGameStore(adapter: StorageAdapter, options: StoreOptions =
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       const backup = await adapter.getBackup(key);
       if (!backup || !(await good(key, backup))) return false;
-      if (await adapter.restore(key, now(), digestOf(backup))) return true;
+      const digest = digestOf(backup);
+      if (await adapter.restore(key, now(), digest)) {
+        if (check) known.set(key, digest);
+        return true;
+      }
     }
     throw new StorageIoError();
   }
