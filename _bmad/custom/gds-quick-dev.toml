@@ -1,0 +1,21 @@
+# Team override for gds-quick-dev, merged over the installer-owned
+# .claude/skills/gds-quick-dev/customize.toml (the .agents copy is identical).
+# Arrays append to the base list; on_complete replaces the empty base.
+#
+# Quick-dev runs its own review in step-04-review.md (planned route) or
+# step-oneshot.md (one-shot route). On a hot-path change that loop does not
+# replace the review skill, and neither classify step may reject a hot-path
+# finding that is not a false positive. The gds one-shot route has no On
+# Complete section, so on_complete never runs there; the fact carries the
+# rule on that route. The checklist lives in docs/performance/hot-path-review.md
+# in Verticopolis/web.
+
+[workflow]
+
+persistent_facts = [
+  "The hot-path checklist is docs/performance/hot-path-review.md in Verticopolis/web, one page that governs the engine, the components and the web game alike; every mention of docs/performance/hot-path-review.md in these facts means that page. Read it from a Verticopolis/web checkout beside this repository, or through the GitHub reader (owner Verticopolis, repo web, path docs/performance/hot-path-review.md, ref main). If neither works, say so: a run that could not load the page does not count as the deep review.",
+  "Hot-path review: when the change touches a surface in section 1 (When it applies) of docs/performance/hot-path-review.md, read that page before step-04-review.md (or step-oneshot.md on the one-shot route). In the Classify step of either file, a hot-path finding is never reject unless section 7 (Resolving a finding) calls it a false positive; otherwise it is patch or defer by section 7, and intent_gap and bad_spec are only for findings that are not hot-path findings. A hot-path defer may be a finding the change causes, as section 7 allows, and needs a tracking issue and a curated backlog row (or, for code the change does not touch or only moves, the open issue and item that already list it); for hot-path findings this overrides both files' rule that a defer is pre-existing only and goes only to the Deferral inbox. A finding section 7 calls always patch stays patch. If the author wants to defer it instead, HALT for the human on either route before acting on any other finding, without reverting any code, and keep it patch until the repository owner accepts the deferral as section 7 describes; resume when the human lets it be fixed or brings that acceptance. The review skills handle the other findings while such a finding waits, but quick-dev halts first because it fixes patch findings as it goes. This loop does not replace the deep review: before the change is done and before merge it still goes through the review skill CLAUDE.md names for it (/gds-code-review or /bmad-code-review, or both when CLAUDE.md asks for both), and it is not done until its hot-path record is on the PR.",
+  "Test honesty: every store runs the shared contract in src/tests/contract.ts, and other unit tests use the memory store, fake-indexeddb, real temporary folders and vi.fn spies, and assert what they name. A test whose assertions cannot fail when the code it names breaks is a patch finding. No guard tests: a test that reads source, workflow or configuration files is a patch finding (check workflows with actionlint and real CI runs). Durability and the shell boundary are the correctness of this package: a change to a store, the queue, the key rules, the migration or the route that does not say what happens if the process dies at each step, or what a page on another origin can do, with a test for it, is a patch finding. A change to the route or the shell store also runs npm run test:electron on the pinned Electron. Before calling a new or converted test done, break the code it names and watch the test fail.",
+]
+
+on_complete = "If the change touched a surface in section 1 (When it applies) of docs/performance/hot-path-review.md, say before closing that it is not done until the review skill CLAUDE.md names (/gds-code-review or /bmad-code-review, or both) has run on it and its hot-path record is on the PR."
