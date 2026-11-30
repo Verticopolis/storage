@@ -25,5 +25,18 @@ How items flow:
 
 | Date | Story | GH | Epic | Type | Priority | Severity | Owner | Status | Notes |
 | ---- | ----- | -- | ---- | ---- | -------- | -------- | ----- | ------ | ----- |
+| 2026-11-30 | Set-aside copies: list, read, prune | #2 | storage | design-decision | P2 | medium | — | open | From the storage#1 review. Copies set aside are never deleted and nothing can list them; IndexedDB ones are unreachable; the route lets a page make any number with `aside`. Needs a recovery design and a bound. |
+| 2026-11-30 | IndexedDB versionchange and blocked open | #3 | storage | review-deferral | P2 | medium | — | open | From the storage#1 review. No `onversionchange`, so a later version stays blocked by open tabs; `onblocked` rejects while the open can still succeed and leak a connection. |
+| 2026-11-30 | Lock the legacy migration across tabs | #4 | storage | review-deferral | P3 | low | — | open | **Gated.** On a consumer with several tabs. Two concurrent `migrateLegacy` runs can drop marker entries; take a Web Lock around the run. |
+| 2026-11-30 | Retry busy reads on Windows | #5 | storage | review-deferral | P3 | low | — | open | **Ready.** Writes retry a file a scanner holds busy (`busyRetryMs`), reads do not; watch for `unavailable` during autosaves on Windows. |
+| 2026-11-30 | lstat-then-write race | #6 | storage | review-deferral | P3 | low | — | parked | **Gated.** Outside the threat model: a local process that swaps a folder for a link between `lstat` and the write already owns the profile. Recorded only. |
 
 ## Deferral inbox
+
+### Deferred from: review of storage#1 (2026-11-30)
+
+- Set-aside copies have no list, read or prune path. Folded into the row for #2.
+- IndexedDB `onversionchange` and blocked-open handling. Folded into the row for #3.
+- Concurrent `migrateLegacy` from two tabs. Folded into the row for #4.
+- Windows busy reads. Folded into the row for #5.
+- `lstat`-then-write race. Folded into the row for #6.

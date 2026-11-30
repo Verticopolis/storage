@@ -33,6 +33,7 @@ interface GameStore {
   restoreBackup(key: string): Promise<boolean>;
   keys(prefix?: string): Promise<string[]>; // sorted
   flush(): Promise<void>; // settles after every earlier call
+  close(): Promise<void>; // finishes every earlier call, then refuses the rest
 }
 ```
 
@@ -46,12 +47,22 @@ interface GameStore {
 - **A check.** Pass `check(key, bytes)` to have bad bytes refused: a write of
   bytes it refuses rejects with `StorageInvalidError` and writes nothing; a
   current value it refuses is set aside instead of becoming the backup; and a
-  backup it refuses is never restored. For a save, the check reads its header
-  and its payload.
+  backup it refuses is never restored. A check that throws counts as a
+  refusal. For a save, the check reads its header and its payload. The check
+  sees every key the store keeps, the `migrateLegacy` marker included, so a
+  check for one kind of file passes the others:
+  `(key, bytes) => !key.startsWith("autosave/") || isGoodSave(bytes)`. A store
+  checks a key's current value once: after that, it rotates the value it
+  wrote itself into the backup without reading it again, unless another
+  store has written the key since.
 - **In order.** Calls run one at a time, in the order they were made. A write
-  that has not started, and is still the last call queued, takes the bytes of
-  a newer write to the same key, so a burst of autosaves writes once. Any
-  call in between keeps them apart.
+  that has not started, and is still the last call queued, takes in a newer
+  write to the same key, so a burst of autosaves writes once: the newest
+  bytes the check takes are written, and each caller settles on its own
+  bytes. Any call in between keeps them apart.
+- **Closing.** `close()` finishes every call made before it and lets go of
+  what the store holds (a database connection, a shell's close hook). Later
+  calls reject with `StorageUnavailableError`.
 - **Binary.** Values are `Uint8Array`s and travel as they are, never as base64
   or text. A store keeps its own copy of what it is given. The largest value
   is 64 MiB (`MAX_VALUE_BYTES`).
@@ -128,17 +139,28 @@ protocol.handle("app", async (request) => (await route.handle(request)) ?? serve
 const result = await flushPage(win.webContents, 5000); // "flushed" | "none" | "timeout" | "failed"
 ```
 
-- The route answers only requests for a listed host, under
-  `/api/storage/v1/`, carrying the `X-Storage-Request: 1` header the shell
-  store sends. It checks the origin when the shell or the browser names one,
-  then the method, the key, the query, the type and the size before it
-  touches a file, and refuses a body over the cap before reading it in full.
+- The route answers only requests under `/api/storage/v1/` carrying the
+  `X-Storage-Request: 1` header the shell store sends, and keeps a store only
+  for a listed host: any other host is told saving is unavailable. It checks
+  the origin when the browser names one (Electron 45 passes a protocol
+  handler none), then the method, the key, the query, the type and the size
+  before it touches a file, and refuses a body over the cap before reading it
+  in full. Every answer carries `X-Storage-Answer: 1`, and the shell store
+  takes no other: a shell that never mounted the route makes every call
+  reject with `StorageUnavailableError`, so no save is lost to it quietly.
   `src/protocol.ts` has the requests.
+- The boundary between games rests on the header: a page on another host
+  cannot send it, because a custom header makes its fetch a CORS request,
+  which the scheme refuses. So register the scheme **without** the
+  `corsEnabled` privilege, and let no shell code answer a CORS preflight for
+  the storage path.
 - Each host gets a file store at `<root>/<host>/`, and its requests run one
   at a time whichever window sends them. Run one shell process per
   `root`: Electron's `app.requestSingleInstanceLock()` does that.
-- `flushPage` runs the page's close hooks (its `beforeClose`, then every
-  queued write) and waits at most the given time. Call it, then close.
+- `flushPage` runs the page's close hooks (each open store's `beforeClose`,
+  then its queued writes, in the order the stores opened; one that fails
+  never stops the rest) and waits at most the given time. Call it, then
+  close. A store's `close()` removes its hook.
 
 ## Moving old saves in
 
@@ -149,7 +171,11 @@ a later one. Each key is tracked in a marker the store keeps
 (`migration/legacy.json`), so a run can stop anywhere and the next one picks
 up. A value the store already holds is never overwritten, and a key cleared
 after it was copied never comes back. Read from the store, and fall back to
-the old place only for a key the result lists as `failed`.
+the old place only for a key the result lists as `failed`. The marker keeps
+a digest of what each key was copied from, and an old copy is removed only
+while it still matches: one written again since (by an older build still
+open) stays, and the result lists it under `conflicts`. The marker is
+written through the store, so the store's check must take it.
 
 ```ts
 const result = await migrateLegacy(store, {
