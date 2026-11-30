@@ -73,8 +73,10 @@ interface GameStore {
   call's own promise says whether it landed. A game that must know, before
   it closes, awaits its last write (in a shell, inside `beforeClose`, so a
   failure there makes `flushPage` answer `failed`).
-- **One process per folder.** A shell's store folder belongs to one process;
-  see "Limits" in ARCHITECTURE.md for that and the rest of the threat model.
+- **One file store per folder.** A store folder belongs to one file store,
+  or one route, in one process: never open a second on a folder one already
+  has open. See "Limits" in ARCHITECTURE.md for that and the rest of the
+  threat model.
 - **Binary.** Values are `Uint8Array`s and travel as they are, never as base64
   or text. A store keeps its own copy of what it is given. The largest value
   is 64 MiB (`MAX_VALUE_BYTES`).

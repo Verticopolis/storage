@@ -146,8 +146,8 @@ records this on every run. The request header stands in for the origin:
 
 The host comes from the request's own address, so a page can only ever reach
 its own folder, and an unlisted host gets no store at all: it is answered
-`unavailable`. The Electron check's hostile page is the second listed host,
-the real case of two games in one shell. Every answer from the route carries
+`unavailable`. The Electron check's hostile page is a second listed host,
+with its own store beside the first. Every answer from the route carries
 `X-Storage-Answer: 1`, and the shell store treats an answer without it (a
 shell that never mounted the route, a file server's 404) as saving being
 unavailable, never as "no value" or "written".
@@ -201,18 +201,30 @@ every restore (the value the restore replaces). The policy:
 
 What the store defends against, and what it does not:
 
-- **One process per folder.** A store folder belongs to one process at a
-  time. Opening a store clears the temporary files a crash left, which would
-  delete another process's write in flight, and two processes rotating the
-  same key can lose a backup. The shell keeps it to one with
-  `app.requestSingleInstanceLock()`. Never share a store folder with another
-  program, a second copy of the shell, or a sync client that writes into it.
-  Within the one process, every store on a host goes through that host's
-  queue in the route, and writes and restores are conditional on the value
-  they checked, so two windows of one game cannot slip an unchecked value in.
+- **One file store per folder, in one process.** A store folder belongs to
+  one file store, or one route, in one process at a time. Opening a file
+  store clears the temporary files a crash left, which would delete another
+  store's write in flight, and the file store's read, check and write are
+  atomic only among one store's own calls, so two file stores (in two
+  processes, or opened twice in one) rotating the same key can lose a
+  backup. The shell keeps it to one process with
+  `app.requestSingleInstanceLock()`, and opens one route, which opens one
+  file store per host and keeps it. Never open a second file store on a
+  folder a route or another file store has open, and never share a store
+  folder with another program, a second copy of the shell, or a sync client
+  that writes into it. Every page's requests for a host go through that
+  host's queue in the route, and the shell store's writes and restores are
+  conditional on the value they checked, so two windows of one game cannot
+  slip an unchecked value in. The contract's race tests, which open two
+  stores on one name, model that case (two windows on one route), and two
+  tabs on one IndexedDB database or two memory stores on one adapter, not
+  two file stores on one folder.
 - **Accidents, not a local attacker.** The store survives crashes, power
   cuts, a scanner holding a file, links planted at or below a store folder,
-  and pages of other games. It does not defend against a program running as
+  and pages of other games reaching another game's folder. It does not yet
+  defend against a page filling the disk: until #2 bounds them, a page can
+  make any number of copies set aside (`aside` and `restore`), each up to
+  64 MiB. It does not defend against a program running as
   the same user: that program can read and change the folder directly, or
   swap a folder for a link between the store's `lstat` and its write (#6).
   The link checks guard against accidents and planted links, not against a
