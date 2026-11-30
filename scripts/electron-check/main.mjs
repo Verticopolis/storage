@@ -1,8 +1,9 @@
 // Runs the storage route inside the pinned Electron, the way a desktop shell
 // mounts it, and drives a real sandboxed page against it. It checks what a
 // unit test cannot: the headers Electron's protocol handler really passes,
-// that another app:// host is refused, that bytes survive the trip unchanged,
-// and that the close hook flushes. Prints one JSON report and exits 0 only
+// that another game's app:// host (listed, with a store of its own) is
+// refused, that a host with no store is told saving is unavailable, that
+// bytes survive the trip unchanged, and that the close hook flushes. Prints one JSON report and exits 0 only
 // when every check passed.
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,10 +21,13 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ]);
 
+// "other" is the second game in the shell: listed, so it has a store of its
+// own, and hostile here, with no CSP to hold it back.
+const HOSTILE = "other";
+
 const page = (host) =>
-  host === "evil"
-    ? // A hostile page: no CSP of its own to hold it back.
-      `<!doctype html><title>evil</title>`
+  host === HOSTILE
+    ? `<!doctype html><title>${host}</title>`
     : `<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'">
 <title>${host}</title>
@@ -68,7 +72,7 @@ async function open(host) {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   await win.loadURL(`app://${host}/index.html`);
-  if (host === "evil") return win;
+  if (host === HOSTILE) return win;
   await win.webContents.executeJavaScript(
     "new Promise((r, j) => { let n = 0; const t = () => globalThis.store ? r() : ++n > 500 ? j(new Error('no store')) : setTimeout(t, 10); t(); })",
   );
@@ -108,9 +112,9 @@ async function main() {
     // page can make: CORS fetches, and the no-cors ones that skip CORS.
     await run(game, `await store.write("autosave/one.sav", new Uint8Array([4, 5, 6]));`);
     const before = seen.length;
-    const evil = await open("evil");
+    const hostile = await open(HOSTILE);
     const cross = await run(
-      evil,
+      hostile,
       `const out = {};
        const base = "app://game/api/storage/v1/";
        const tries = [
@@ -151,6 +155,16 @@ async function main() {
       files.every((f) => !f.includes("unreadable")),
       files,
     );
+
+    // A page on a host with no store hears that saving is unavailable, and
+    // nothing is written anywhere.
+    const stranger = await open("stranger");
+    const refused = await run(
+      stranger,
+      `try { await store.write("autosave/one.sav", new Uint8Array([1])); return "written"; } catch (e) { return e.code; }`,
+    );
+    check("a host with no store is told saving is unavailable", refused === "unavailable", refused);
+    check("a host with no store gets no folder", !(await readdir(root)).includes("stranger"), await readdir(root));
 
     // The close hook: the page's last save lands before the shell closes it.
     const flushed = await flushPage(game.webContents, 5000);

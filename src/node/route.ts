@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { StorageError, StorageTooLargeError, type StorageErrorCode } from "../errors.ts";
 import { isKey, MAX_VALUE_BYTES } from "../keys.ts";
-import { BYTES_TYPE, REQUEST_HEADER, ROUTE_PREFIX, STATUS_FOR } from "../protocol.ts";
+import { ANSWER_HEADER, BYTES_TYPE, REQUEST_HEADER, ROUTE_PREFIX, STATUS_FOR } from "../protocol.ts";
 import { Queue } from "../queue.ts";
 import { FileAdapter, fileError } from "./fileStore.ts";
 
@@ -15,9 +15,13 @@ import { FileAdapter, fileError } from "./fileStore.ts";
  * Every request is checked before anything is read: the scheme, the host, the
  * `REQUEST_HEADER` (which only the page's own scripts can send: see
  * `protocol.ts`), the `Origin` header and `Sec-Fetch-Site` when a browser sent
- * them, the origin the shell vouches for when it can tell, the method, the
- * path, the key, the query and, for a write, the type and the size. A body
- * larger than `maxBytes` is refused before it is read in full.
+ * them, the method, the path, the key, the query and, for a write, the type
+ * and the size. A body larger than `maxBytes` is refused before it is read in
+ * full. Every answer carries `ANSWER_HEADER`.
+ *
+ * The boundary holds only while the shell registers its scheme without the
+ * `corsEnabled` privilege and no shell code answers a CORS preflight for the
+ * storage path: either would let a page on another host send the header.
  *
  * Requests for one host run one at a time, in order, whichever window sends
  * them.
@@ -36,15 +40,9 @@ export interface StorageRouteOptions {
   readonly busyRetryMs?: number;
 }
 
-/** What the shell knows about who sent a request, beyond its headers. */
-export interface RequestFrom {
-  /** The origin of the page that sent it, when the shell can tell. */
-  readonly origin?: string | null;
-}
-
 export interface StorageRoute {
   /** The answer to `request`, or null when it is not a storage request. */
-  handle(request: Request, from?: RequestFrom): Promise<Response | null>;
+  handle(request: Request): Promise<Response | null>;
   /** Settles once every request for `host` received so far has been answered. */
   idle(host: string): Promise<void>;
 }
@@ -61,8 +59,8 @@ const METHODS: Record<Operation, readonly string[]> = {
 };
 
 /** The query parameters a request must carry, each exactly once, and no others. */
-function queryFor(operation: Operation, method: string): readonly string[] {
-  if (method === "PUT") return ["rotate"];
+function queryFor(operation: Operation, method: string, search: URLSearchParams): readonly string[] {
+  if (method === "PUT") return search.has("if") ? ["rotate", "if"] : ["rotate"];
   if (operation === "aside" || operation === "restore") return ["at"];
   return [];
 }
@@ -142,7 +140,7 @@ export function storageRoute(options: StorageRouteOptions): StorageRoute {
     if (slash < 0 || !OPERATIONS.has(operation) || !isKey(key)) return refuse("key");
     if (!METHODS[operation as Operation].includes(method)) return new Response(null, { status: 405 });
     const params = [...search.keys()];
-    const wants = queryFor(operation as Operation, method);
+    const wants = queryFor(operation as Operation, method, search);
     if (params.length !== wants.length || !wants.every((p) => search.getAll(p).length === 1)) return refuse("key");
     const adapter = await adapterFor(host);
 
@@ -155,8 +153,9 @@ export function storageRoute(options: StorageRouteOptions): StorageRoute {
       const rotate = search.get("rotate");
       if (rotate !== "0" && rotate !== "1") return refuse("key");
       if (request.headers.get("Content-Type") !== BYTES_TYPE) return refuse("key");
-      await adapter.put(key, await readCapped(request, maxBytes), rotate === "1");
-      return new Response(null, { status: 204 });
+      const ifCurrent = search.get("if") ?? undefined;
+      const landed = await adapter.put(key, await readCapped(request, maxBytes), rotate === "1", ifCurrent);
+      return new Response(null, { status: landed ? 204 : 412 });
     }
     if (method === "DELETE") {
       await adapter.delete(key);
@@ -171,34 +170,39 @@ export function storageRoute(options: StorageRouteOptions): StorageRoute {
     return Response.json({ restored: await adapter.restore(key, at) });
   }
 
-  return {
-    async handle(request, from = {}) {
-      let url: URL;
+  async function route(request: Request): Promise<Response | null> {
+    let url: URL;
+    try {
+      url = new URL(request.url);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== `${scheme}:` || !url.pathname.startsWith(ROUTE_PREFIX)) return null;
+    const host = url.host;
+    if (!hosts.has(host)) return refuse("unavailable");
+    const own = `${scheme}://${host}`;
+    const origin = request.headers.get("Origin");
+    if (origin !== null && origin !== own) return forbidden();
+    const site = request.headers.get("Sec-Fetch-Site");
+    if (site !== null && site !== "same-origin") return forbidden();
+    if (request.headers.get(REQUEST_HEADER) !== "1") return forbidden();
+    const rest = url.pathname.slice(ROUTE_PREFIX.length);
+    if (rest.includes("%") || url.hash) return refuse("key");
+    return queueFor(host).add(null, async () => {
       try {
-        url = new URL(request.url);
-      } catch {
-        return null;
+        return await answer(request, host, rest, url.searchParams);
+      } catch (error) {
+        const refusal = error instanceof StorageError ? error : fileError(error);
+        return refuse(refusal.code);
       }
-      if (url.protocol !== `${scheme}:` || !url.pathname.startsWith(ROUTE_PREFIX)) return null;
-      const host = url.host;
-      if (!hosts.has(host)) return new Response(null, { status: 404 });
-      const own = `${scheme}://${host}`;
-      const origin = request.headers.get("Origin");
-      if (origin !== null && origin !== own) return forbidden();
-      if (from.origin !== undefined && from.origin !== null && from.origin !== own) return forbidden();
-      const site = request.headers.get("Sec-Fetch-Site");
-      if (site !== null && site !== "same-origin") return forbidden();
-      if (request.headers.get(REQUEST_HEADER) !== "1") return forbidden();
-      const rest = url.pathname.slice(ROUTE_PREFIX.length);
-      if (rest.includes("%") || url.hash) return refuse("key");
-      return queueFor(host).add(null, async () => {
-        try {
-          return await answer(request, host, rest, url.searchParams);
-        } catch (error) {
-          const refusal = error instanceof StorageError ? error : fileError(error);
-          return refuse(refusal.code);
-        }
-      });
+    });
+  }
+
+  return {
+    async handle(request) {
+      const answered = await route(request);
+      answered?.headers.set(ANSWER_HEADER, "1");
+      return answered;
     },
     idle: (host) => queueFor(host).add(null, async () => undefined),
   };

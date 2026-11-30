@@ -4,5 +4,5 @@
  * half.
  */
 export { createFileStore, FileAdapter, fileError, type FileStoreOptions } from "./fileStore.ts";
-export { storageRoute, type RequestFrom, type StorageRoute, type StorageRouteOptions } from "./route.ts";
+export { storageRoute, type StorageRoute, type StorageRouteOptions } from "./route.ts";
 export { flushPage, type FlushResult, type ScriptRunner } from "./closePage.ts";

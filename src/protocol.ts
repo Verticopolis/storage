@@ -17,6 +17,11 @@ import type { StorageErrorCode } from "./errors.ts";
  * | GET    keys                      | list        | 200 JSON array of keys      |
  *
  * A refusal answers JSON `{"code": <StorageErrorCode>}` with the status below.
+ * A host the shell keeps no store for is refused as `unavailable`. Every
+ * answer the route gives carries `ANSWER_HEADER: 1`, so the page can tell the
+ * route's answer (a 404 for a key with no value, say) from a shell that never
+ * mounted the route; an answer without it, or with a status the table does
+ * not list for that request, means saving is unavailable.
  *
  * Every request carries `REQUEST_HEADER: 1`. A shell's protocol handler cannot
  * count on knowing who sent a request: Electron 45 passes it no `Origin`, no
@@ -29,6 +34,9 @@ import type { StorageErrorCode } from "./errors.ts";
 
 /** The header every storage request carries, with the value `1`. */
 export const REQUEST_HEADER = "X-Storage-Request";
+
+/** The header every answer from the route carries, with the value `1`. */
+export const ANSWER_HEADER = "X-Storage-Answer";
 
 /** Every storage request's path starts with this. */
 export const ROUTE_PREFIX = "/api/storage/v1/";
