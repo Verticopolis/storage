@@ -21,7 +21,7 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ]);
 
-// "other" is the second game in the box: listed, so it has a store of its
+// "other" is the second game in the shell: listed, so it has a store of its
 // own, and hostile here, with no CSP to hold it back.
 const HOSTILE = "other";
 

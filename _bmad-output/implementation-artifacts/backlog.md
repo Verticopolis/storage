@@ -25,11 +25,11 @@ How items flow:
 
 | Date | Story | GH | Epic | Type | Priority | Severity | Owner | Status | Notes |
 | ---- | ----- | -- | ---- | ---- | -------- | -------- | ----- | ------ | ----- |
-| 2026-11-30 | Set-aside copies: list, read, prune | #2 | storage | design-decision | P2 | medium | — | open | From the storage#1 review. Copies set aside are never deleted and nothing can list them; IndexedDB ones are unreachable; the route lets a page make any number with `aside`. Needs a recovery design and a bound. |
+| 2026-11-30 | Set-aside copies: list, read, prune | #2 | storage | design-decision | P2 | medium | — | open | **Ready.** Policy decided before the first publish (ARCHITECTURE.md, "Copies set aside"): never deleted on the store's own, `asides`, `readAside` and `pruneAsides(key, keepNewest)` on the game's call, and the route refuses `aside` and `restore` as `full` at 32 copies per key. Build it when a consumer needs to show copies (IndexedDB ones are unreachable until then). |
 | 2026-11-30 | IndexedDB versionchange and blocked open | #3 | storage | review-deferral | P2 | medium | — | open | From the storage#1 review. No `onversionchange`, so a later version stays blocked by open tabs; `onblocked` rejects while the open can still succeed and leak a connection. |
 | 2026-11-30 | Lock the legacy migration across tabs | #4 | storage | review-deferral | P3 | low | — | open | **Gated.** On a consumer with several tabs. Two concurrent `migrateLegacy` runs can drop marker entries; take a Web Lock around the run. |
 | 2026-11-30 | Retry busy reads on Windows | #5 | storage | review-deferral | P3 | low | — | done | Reads now retry a busy file within `busyRetryMs`, as writes do (`src/node/busy.ts`). |
-| 2026-11-30 | lstat-then-write race | #6 | storage | review-deferral | P3 | low | — | parked | **Gated.** Outside the threat model: a local process that swaps a folder for a link between `lstat` and the write already owns the profile. Recorded only. |
+| 2026-11-30 | lstat-then-write race | #6 | storage | review-deferral | P3 | low | — | done | Outside the threat model, now written down in ARCHITECTURE.md, "Limits". |
 | 2026-11-30 | Rebuild a migration marker that does not parse | #7 | storage | review-deferral | P3 | low | — | open | **Gated.** On a consumer that migrates (none does yet). A marker that does not parse stops `migrateLegacy` for good, and a game shows its note on every start. Set it aside and rebuild it from what the store holds: a key the store holds counts as copied and is never overwritten, and a key it does not hold is never copied in again (it may have been removed on purpose), so it is marked to stay in the old place and listed under `missing`. Reported by another consumer's review. |
 
 ## Deferral inbox

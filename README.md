@@ -32,8 +32,8 @@ interface GameStore {
   remove(key: string): Promise<void>; // the value and its backup
   restoreBackup(key: string): Promise<boolean>;
   keys(prefix?: string): Promise<string[]>; // sorted
-  flush(): Promise<void>; // settles after every earlier call
-  close(): Promise<void>; // finishes every earlier call, then refuses the rest
+  flush(): Promise<void>; // settles after every earlier call, landed or not
+  close(): Promise<void>; // the same, then refuses the rest
 }
 ```
 
@@ -67,6 +67,14 @@ interface GameStore {
   what the store holds (a database connection, a shell's close hook). Later
   calls reject with `StorageUnavailableError`, and a second `close()` settles
   with the first.
+- **Finished is not landed.** `flush()` and `close()` settle once every
+  earlier call has settled, and never reject because one of those failed:
+  they say the queue is through, not that everything in it landed. Each
+  call's own promise says whether it landed. A game that must know, before
+  it closes, awaits its last write (in a shell, inside `beforeClose`, so a
+  failure there makes `flushPage` answer `failed`).
+- **One process per folder.** A shell's store folder belongs to one process;
+  see "Limits" in ARCHITECTURE.md for that and the rest of the threat model.
 - **Binary.** Values are `Uint8Array`s and travel as they are, never as base64
   or text. A store keeps its own copy of what it is given. The largest value
   is 64 MiB (`MAX_VALUE_BYTES`).

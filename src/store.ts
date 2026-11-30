@@ -41,12 +41,16 @@ export interface GameStore {
   restoreBackup(key: string): Promise<boolean>;
   /** The keys that hold a value, sorted, optionally only those starting with `prefix`. */
   keys(prefix?: string): Promise<string[]>;
-  /** Settles once every call made before it has finished. */
+  /** Settles once every call made before it has settled. It never rejects
+   *  because one of them failed: each call's own promise says whether it
+   *  landed, so a resolved flush means the queue is through, not that every
+   *  write is kept. */
   flush(): Promise<void>;
   /**
-   * Finishes every call made before it, then lets go of what the store holds
-   * (a database connection, a shell's close hook). Every later call rejects
-   * with `StorageUnavailableError`. Closing twice is fine.
+   * Waits for every call made before it to settle, as `flush` does (landed or
+   * not), then lets go of what the store holds (a database connection, a
+   * shell's close hook). Every later call rejects with
+   * `StorageUnavailableError`. Closing twice is fine.
    */
   close(): Promise<void>;
 }
