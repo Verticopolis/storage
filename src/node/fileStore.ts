@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import writeFileAtomic from "write-file-atomic";
 import { StorageError, StorageFullError, StorageIoError, StorageKeyError, StorageUnavailableError } from "../errors.ts";
 import { holds } from "../digest.ts";
+import { whileBusy } from "./busy.ts";
 import { isKey, MAX_KEY_SEGMENTS } from "../keys.ts";
 import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions } from "../store.ts";
 
@@ -21,11 +22,10 @@ import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions
  */
 
 export interface FileStoreOptions extends StoreOptions {
-  /** How long a Windows write keeps retrying a busy file, in ms. */
+  /** How long a Windows read or write keeps retrying a busy file, in ms. */
   readonly busyRetryMs?: number;
 }
 
-const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
 const TEMP = /\.\d+$/;
 
 function codeOf(error: unknown): string {
@@ -52,8 +52,6 @@ export function fileError(error: unknown): StorageError {
       return new StorageIoError();
   }
 }
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class FileAdapter implements StorageAdapter {
   private readonly root: string;
@@ -107,9 +105,11 @@ export class FileAdapter implements StorageAdapter {
     return at + suffix;
   }
 
+  /** The file's bytes, or null when there is none; retried on Windows while
+   *  the file is busy, as a write is. */
   private async readMaybe(file: string): Promise<Uint8Array | null> {
     try {
-      return new Uint8Array(await readFile(file));
+      return new Uint8Array(await whileBusy(() => readFile(file), this.busyRetryMs));
     } catch (error) {
       if (codeOf(error) === "ENOENT") return null;
       throw error;
@@ -127,17 +127,9 @@ export class FileAdapter implements StorageAdapter {
   }
 
   /** write-file-atomic, retried while Windows reports the file busy. */
-  private async writeAtomic(file: string, bytes: Uint8Array): Promise<void> {
-    const deadline = Date.now() + this.busyRetryMs;
-    for (let wait = 10; ; wait = Math.min(wait * 2, 200)) {
-      try {
-        await writeFileAtomic(file, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { fsync: true });
-        return;
-      } catch (error) {
-        if (process.platform !== "win32" || !BUSY.has(codeOf(error)) || Date.now() >= deadline) throw error;
-        await sleep(wait);
-      }
-    }
+  private writeAtomic(file: string, bytes: Uint8Array): Promise<void> {
+    const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return whileBusy(() => writeFileAtomic(file, data, { fsync: true }), this.busyRetryMs);
   }
 
   /** Syncs the folder holding `file`, so a rename survives a power cut. Not
