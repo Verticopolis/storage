@@ -20,6 +20,10 @@ export default [
     },
   },
   {
+    files: ["scripts/**/*.mjs"],
+    languageOptions: { ecmaVersion: 2022, sourceType: "module", globals: { ...globals.node } },
+  },
+  {
     // The browser entry points never reach for Node.
     files: ["src/*.ts"],
     ignores: ["src/**/*.test.ts"],
