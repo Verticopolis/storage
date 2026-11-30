@@ -161,7 +161,7 @@ calls (`Symbol.for(CLOSE_HOOK)`) runs every hook in the order the stores
 opened: each runs its game's `beforeClose` and then waits for its queued
 writes. A hook that fails never stops the rest; the call fails with all of
 their errors once every hook has run. A store's `close()` removes its hook,
-so a store reopened per scenario leaves no stale `beforeClose` behind. Before
+so a store reopened while the page runs leaves no stale `beforeClose` behind. Before
 the shell closes a window, reloads it, moves it to another page or quits, it
 runs `CLOSE_SCRIPT` in the page through `flushPage`, which waits at most a
 deadline and answers `flushed`, `none`, `timeout` or `failed`.
@@ -174,7 +174,8 @@ stateDiagram-v2
   unseen --> copied: store empty, write, read back, bytes match
   unseen --> copied: store already holds a value (store wins)
   unseen --> unseen: copy failed (listed in failed, old copy stays)
-  copied --> removed: a later start removes the old copy
+  copied --> removed: a later start finds a good value in the store and removes the old copy
+  copied --> copied: the store holds no value, or none the check takes (listed in missing, the old copy stays)
   removed --> removed: the key turns up again with the bytes copied: only the old copy goes
   copied --> copied: the old copy changed since (listed in conflicts, it stays)
   removed --> removed: the key turns up with other bytes (listed in conflicts, it stays)
