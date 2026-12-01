@@ -1,6 +1,7 @@
 import { StorageError, StorageFullError, StorageIoError, StorageUnavailableError } from "./errors.ts";
 import { holds } from "./digest.ts";
-import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
+import { isStampName } from "./keys.ts";
+import { createGameStore, type AsideCopy, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
 
 /**
  * A store in the browser's IndexedDB: one database per namespace, one object
@@ -135,10 +136,38 @@ class IndexedDbAdapter implements StorageAdapter {
     });
   }
 
-  delete(key: string): Promise<void> {
+  delete(key: string, ifCurrent?: string): Promise<boolean> {
     return this.tx("readwrite", async (s) => {
-      s.delete(CURRENT + key);
-      await done(s.delete(BACKUP + key));
+      if (ifCurrent !== undefined && !holds(bytesOf(await done(s.get(CURRENT + key))), ifCurrent)) return false;
+      s.delete(BACKUP + key);
+      await done(s.delete(CURRENT + key));
+      return true;
+    });
+  }
+
+  listAsides(key: string): Promise<AsideCopy[]> {
+    return this.tx("readonly", async (s) => {
+      // A key's copies sort between "unreadable:<key>:" and "unreadable:<key>;",
+      // and no key holds a ":", so no other key's copies fall in between.
+      const range = IDBKeyRange.bound(`${ASIDE}${key}:`, `${ASIDE}${key};`, false, true);
+      const [names, values] = await Promise.all([done(s.getAllKeys(range)), done(s.getAll(range))]);
+      const copies: AsideCopy[] = [];
+      names.forEach((name, i) => {
+        const stamp = String(name).slice(ASIDE.length + key.length + 1);
+        const bytes = bytesOf(values[i]);
+        if (isStampName(stamp) && bytes) copies.push({ at: Number(stamp), size: bytes.byteLength });
+      });
+      return copies;
+    });
+  }
+
+  getAside(key: string, at: number): Promise<Uint8Array | null> {
+    return this.tx("readonly", async (s) => bytesOf(await done(s.get(`${ASIDE}${key}:${at}`))));
+  }
+
+  deleteAside(key: string, at: number): Promise<void> {
+    return this.tx("readwrite", async (s) => {
+      await done(s.delete(`${ASIDE}${key}:${at}`));
     });
   }
 

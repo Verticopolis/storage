@@ -4,8 +4,8 @@ import writeFileAtomic from "write-file-atomic";
 import { StorageError, StorageFullError, StorageIoError, StorageKeyError, StorageUnavailableError } from "../errors.ts";
 import { holds } from "../digest.ts";
 import { retryBudget, whileBusy } from "./busy.ts";
-import { isKey, MAX_KEY_SEGMENTS } from "../keys.ts";
-import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions } from "../store.ts";
+import { isKey, isStampName, MAX_KEY_SEGMENTS } from "../keys.ts";
+import { createGameStore, type AsideCopy, type GameStore, type StorageAdapter, type StoreOptions } from "../store.ts";
 
 /**
  * A store in a folder, for a desktop shell's main process. A key is a file
@@ -217,26 +217,66 @@ export class FileAdapter implements StorageAdapter {
     });
   }
 
-  delete(key: string) {
+  /** Unlinks `file`, retried while Windows holds it busy. False when there
+   *  was no file. */
+  private unlinkMaybe(file: string): Promise<boolean> {
+    return whileBusy(() => unlink(file), this.busyRetryMs).then(
+      () => true,
+      (error: unknown) => {
+        if (codeOf(error) !== "ENOENT") throw error;
+        return false;
+      },
+    );
+  }
+
+  delete(key: string, ifCurrent?: string) {
     return this.guard(async () => {
       const file = await this.path(key);
+      if (ifCurrent !== undefined && !holds(await this.readMaybe(file), ifCurrent)) return false;
       let removed = false;
       // The backup goes first: a crash or a busy file between the two then
       // leaves the value with no backup, never a backup that could bring a
       // removed value back.
       for (const target of [await this.path(key, ".bak"), file]) {
-        removed =
-          (await whileBusy(() => unlink(target), this.busyRetryMs).then(
-            () => true,
-            (error: unknown) => {
-              if (codeOf(error) !== "ENOENT") throw error;
-              return false;
-            },
-          )) || removed;
+        removed = (await this.unlinkMaybe(target)) || removed;
       }
       // So a removed value cannot come back after a power cut. With nothing
       // removed there is nothing to sync, and maybe no folder to open.
       if (removed) await this.syncFolder(file);
+      return true;
+    });
+  }
+
+  listAsides(key: string) {
+    return this.guard(async () => {
+      const file = await this.path(key);
+      const folder = file.slice(0, file.lastIndexOf(sep));
+      const prefix = `${basename(file)}.unreadable-`;
+      const entries = await readdir(folder, { withFileTypes: true }).catch((error: unknown) => {
+        if (codeOf(error) === "ENOENT") return [];
+        throw error;
+      });
+      const copies: AsideCopy[] = [];
+      for (const entry of entries) {
+        const stamp = entry.name.slice(prefix.length);
+        // A link is never a copy: the store never follows one.
+        if (!entry.isFile() || !entry.name.startsWith(prefix) || !isStampName(stamp)) continue;
+        const at = Number(stamp);
+        const stat = await lstat(join(folder, entry.name)).catch(() => null);
+        if (stat?.isFile()) copies.push({ at, size: stat.size });
+      }
+      return copies;
+    });
+  }
+
+  getAside(key: string, at: number) {
+    return this.guard(async () => this.readMaybe(await this.path(key, `.unreadable-${at}`)));
+  }
+
+  deleteAside(key: string, at: number) {
+    return this.guard(async () => {
+      const copy = await this.path(key, `.unreadable-${at}`);
+      if (await this.unlinkMaybe(copy)) await this.syncFolder(copy);
     });
   }
 

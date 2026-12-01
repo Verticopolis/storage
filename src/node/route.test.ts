@@ -205,7 +205,13 @@ describe("storage route", () => {
   it("allows each operation only its own methods and query", async () => {
     expect((await send("value/slot", { method: "POST" }))?.status).toBe(405);
     expect((await send("backup/slot", { method: "PUT" }))?.status).toBe(405);
-    expect((await send("aside/slot?at=1"))?.status).toBe(405);
+    expect((await send("aside/slot?at=1", { method: "PUT", body: "x" }))?.status).toBe(405);
+    expect((await send("asides/slot", { method: "DELETE" }))?.status).toBe(405);
+    expect((await send("asides/slot?at=1"))?.status).toBe(400);
+    expect((await send("aside/slot"))?.status).toBe(400);
+    expect((await send("aside/slot?at=01"))?.status).toBe(400);
+    expect((await send("aside/slot?at=1", { method: "DELETE" }))?.status).toBe(204);
+    expect((await send("value/slot?if=none&x=1", { method: "DELETE" }))?.status).toBe(400);
     expect((await send("keys", { method: "POST" }))?.status).toBe(400);
     expect((await send("keys?x=1"))?.status).toBe(400);
     expect((await send("value/slot?x=1"))?.status).toBe(400);
@@ -214,6 +220,40 @@ describe("storage route", () => {
     expect((await send("aside/slot?at=-1", { method: "POST" }))?.status).toBe(400);
     expect((await send("aside/slot?at=1.5", { method: "POST" }))?.status).toBe(400);
     expect((await send("value/slot?rotate=2", { method: "PUT", body: "x" }))?.status).toBe(400);
+  });
+
+  it("lists, reads and removes a key's copies set aside, and removes a value only on its condition", async () => {
+    await put("kept", new Uint8Array([1]));
+    await put("kept", new Uint8Array([2]));
+    expect((await send("restore/kept?at=7", { method: "POST" }))?.status).toBe(200);
+    const listed = await send("asides/kept");
+    expect(await listed?.json()).toEqual([{ at: 7, size: 1 }]);
+    const copy = await send("aside/kept?at=7");
+    expect(copy?.headers.get("Content-Type")).toBe("application/octet-stream");
+    expect(new Uint8Array(await (copy as Response).arrayBuffer())).toEqual(new Uint8Array([2]));
+    expect((await send("aside/kept?at=8"))?.status).toBe(404);
+    expect((await send("value/kept?if=none", { method: "DELETE" }))?.status).toBe(412);
+    const now = encodeURIComponent(digestOf(new Uint8Array([1])));
+    expect((await send(`value/kept?if=${now}`, { method: "DELETE" }))?.status).toBe(204);
+    expect((await send("value/kept"))?.status).toBe(404);
+    expect((await send("aside/kept?at=7", { method: "DELETE" }))?.status).toBe(204);
+    expect(await (await send("asides/kept"))?.json()).toEqual([]);
+  });
+
+  it("refuses to set a copy aside past the bound until one is pruned", async () => {
+    await put("bounded", new Uint8Array([1]));
+    for (let at = 1; at <= 32; at++) {
+      expect((await send(`aside/bounded?at=${at}`, { method: "POST" }))?.status).toBe(204);
+    }
+    const full = await send("aside/bounded?at=99", { method: "POST" });
+    expect(full?.status).toBe(507);
+    expect(await full?.json()).toEqual({ code: "full" });
+    await put("bounded", new Uint8Array([2]));
+    expect((await send("restore/bounded?at=99", { method: "POST" }))?.status).toBe(507);
+    expect(new Uint8Array(await (await send("value/bounded"))!.arrayBuffer())).toEqual(new Uint8Array([2]));
+    expect((await send("aside/bounded?at=1", { method: "DELETE" }))?.status).toBe(204);
+    expect((await send("restore/bounded?at=99", { method: "POST" }))?.status).toBe(200);
+    expect(await (await send("asides/bounded"))?.json()).toHaveLength(32);
   });
 
   it("takes a write only as raw bytes", async () => {

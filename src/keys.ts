@@ -14,6 +14,10 @@ import { StorageKeyError, StorageTooLargeError } from "./errors.ts";
 export const MAX_KEY_LENGTH = 128;
 /** The most `/`-separated segments a key may have. */
 export const MAX_KEY_SEGMENTS = 3;
+/** The most copies set aside the shell's route keeps for one key: past
+ *  this it refuses to set another aside, as `full`, until the game prunes
+ *  (`GameStore.pruneAsides`). */
+export const MAX_ASIDES = 32;
 /** The largest value a store keeps, in bytes (a maxed tower save is a few MB). */
 export const MAX_VALUE_BYTES = 64 * 1024 * 1024;
 
@@ -50,6 +54,23 @@ export function isKeyPrefix(prefix: unknown): prefix is string {
 export function checkPrefix(prefix: unknown): string {
   if (!isKeyPrefix(prefix)) throw new StorageKeyError();
   return prefix;
+}
+
+/** True when `at` can stamp a copy set aside: a whole number, 0 or more. */
+export function isStamp(at: unknown): at is number {
+  return typeof at === "number" && Number.isSafeInteger(at) && at >= 0;
+}
+
+/** True when `name` is how a stamp is written in a copy's name: the
+ *  digits of a stamp, with no leading zero. */
+export function isStampName(name: string): boolean {
+  return /^(0|[1-9]\d*)$/.test(name) && isStamp(Number(name));
+}
+
+/** Throws `StorageKeyError` unless `at` can stamp a copy set aside. */
+export function checkStamp(at: unknown): number {
+  if (!isStamp(at)) throw new StorageKeyError();
+  return at;
 }
 
 /** Throws `StorageTooLargeError` for a value over `MAX_VALUE_BYTES`. */

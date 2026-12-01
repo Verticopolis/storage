@@ -105,6 +105,15 @@ describe("shell store", () => {
     await expect(
       openShellStore({ origin: "app://g", fetch: answering(200) }).write("a", new Uint8Array([1])),
     ).rejects.toBeInstanceOf(StorageIoError);
+    // Copies set aside listed in a shape the protocol does not have, and a remove answered as a read.
+    for (const listed of [{ at: 1 }, [{ at: -1, size: 1 }], [{ at: 1, size: "1" }], [null]]) {
+      await expect(
+        openShellStore({ origin: "app://g", fetch: answering(200, listed) }).asides("a"),
+      ).rejects.toBeInstanceOf(StorageIoError);
+    }
+    await expect(openShellStore({ origin: "app://g", fetch: answering(200) }).remove("a")).rejects.toBeInstanceOf(
+      StorageIoError,
+    );
   });
 
   it("never takes an answer the route did not give, so no save is lost to a missing route", async () => {

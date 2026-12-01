@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { StorageInvalidError, StorageKeyError, StorageTooLargeError, StorageUnavailableError } from "../errors.ts";
 import { MAX_VALUE_BYTES } from "../keys.ts";
+import { digestOf, NO_VALUE } from "../digest.ts";
 import type { GameStore, StoreOptions } from "../store.ts";
 
 /**
@@ -79,12 +80,75 @@ export function storeContract(label: string, open: OpenStore): void {
       await store.remove("never-written");
     });
 
+    it("removes only while the value is the one named, when asked to", async () => {
+      const store = await open(fresh());
+      await store.write("slot", bytes(1));
+      await store.write("slot", bytes(2));
+      expect(await store.remove("slot", digestOf(bytes(1)))).toBe(false);
+      expect(await store.remove("slot", NO_VALUE)).toBe(false);
+      expect(await store.read("slot")).toEqual(bytes(2));
+      expect(await store.readBackup("slot")).toEqual(bytes(1));
+      expect(await store.remove("slot", digestOf(bytes(2)))).toBe(true);
+      expect(await store.read("slot")).toBeNull();
+      expect(await store.readBackup("slot")).toBeNull();
+      expect(await store.remove("slot", NO_VALUE)).toBe(true);
+      expect(await store.remove("slot")).toBe(true);
+    });
+
+    it("lists, reads and prunes the copies set aside, newest first, and only when asked", async () => {
+      let clock = 1000;
+      const store = await open(fresh(), { now: () => clock });
+      expect(await store.asides("slot")).toEqual([]);
+      for (const n of [1, 2, 3, 4]) {
+        await store.write("slot", bytes(n, n));
+        await store.write("slot", bytes(n));
+        clock += 10;
+        // The current value (n) is set aside, and its backup (n, n) comes back.
+        expect(await store.restoreBackup("slot")).toBe(true);
+      }
+      await store.write("other", bytes(9));
+      await store.write("other", bytes(8));
+      expect(await store.restoreBackup("other")).toBe(true);
+      expect(await store.asides("slot")).toEqual([
+        { at: 1040, size: 1 },
+        { at: 1030, size: 1 },
+        { at: 1020, size: 1 },
+        { at: 1010, size: 1 },
+      ]);
+      expect(await store.readAside("slot", 1030)).toEqual(bytes(3));
+      expect(await store.readAside("slot", 1031)).toBeNull();
+      expect(await store.readAside("never-written", 1030)).toBeNull();
+      // A remove leaves them; only a prune takes them, oldest first.
+      await store.remove("slot");
+      expect((await store.asides("slot")).length).toBe(4);
+      expect(await store.pruneAsides("slot", 2)).toBe(2);
+      expect((await store.asides("slot")).map((c) => c.at)).toEqual([1040, 1030]);
+      expect(await store.readAside("slot", 1010)).toBeNull();
+      expect(await store.pruneAsides("slot", 5)).toBe(0);
+      expect(await store.pruneAsides("slot", 0)).toBe(2);
+      expect(await store.asides("slot")).toEqual([]);
+      expect(await store.asides("other")).toEqual([{ at: 1040, size: 1 }]);
+      expect(await store.keys()).toEqual(["other"]);
+    });
+
+    it("refuses a bad stamp or count for copies set aside, before anything is queued", async () => {
+      const store = await open(fresh());
+      for (const at of [-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 2, "1" as unknown as number]) {
+        await expect(store.readAside("slot", at)).rejects.toBeInstanceOf(StorageKeyError);
+      }
+      for (const keep of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+        await expect(store.pruneAsides("slot", keep)).rejects.toBeInstanceOf(TypeError);
+      }
+      await expect(store.asides("Bad")).rejects.toBeInstanceOf(StorageKeyError);
+      await expect(store.remove("slot", 5 as unknown as string)).rejects.toBeInstanceOf(TypeError);
+    });
+
     it("removes a key that holds nothing, in a folder that does not exist too", async () => {
       const store = await open(fresh());
-      await expect(store.remove("never")).resolves.toBeUndefined();
-      await expect(store.remove("no/such/folder")).resolves.toBeUndefined();
+      await expect(store.remove("never")).resolves.toBe(true);
+      await expect(store.remove("no/such/folder")).resolves.toBe(true);
       await store.write("no/such/kept", bytes(1));
-      await expect(store.remove("no/such/folder")).resolves.toBeUndefined();
+      await expect(store.remove("no/such/folder")).resolves.toBe(true);
       expect(await store.keys()).toEqual(["no/such/kept"]);
     });
 

@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { StorageError, StorageTooLargeError, type StorageErrorCode } from "../errors.ts";
-import { isKey, MAX_VALUE_BYTES } from "../keys.ts";
+import { StorageError, StorageFullError, StorageTooLargeError, type StorageErrorCode } from "../errors.ts";
+import { isKey, isStampName, MAX_ASIDES, MAX_VALUE_BYTES } from "../keys.ts";
 import { ANSWER_HEADER, BYTES_TYPE, REQUEST_HEADER, ROUTE_PREFIX, STATUS_FOR } from "../protocol.ts";
 import { Queue } from "../queue.ts";
 import { retryBudget } from "./busy.ts";
@@ -49,20 +49,22 @@ export interface StorageRoute {
   idle(host: string): Promise<void>;
 }
 
-type Operation = "value" | "backup" | "aside" | "restore";
-const OPERATIONS = new Set<string>(["value", "backup", "aside", "restore"]);
+type Operation = "value" | "backup" | "aside" | "asides" | "restore";
+const OPERATIONS = new Set<string>(["value", "backup", "aside", "asides", "restore"]);
 
 /** The methods each operation answers. */
 const METHODS: Record<Operation, readonly string[]> = {
   value: ["GET", "PUT", "DELETE"],
   backup: ["GET"],
-  aside: ["POST"],
+  aside: ["GET", "POST", "DELETE"],
+  asides: ["GET"],
   restore: ["POST"],
 };
 
 /** The query parameters a request must carry, each exactly once, and no others. */
 function queryFor(operation: Operation, method: string, search: URLSearchParams): readonly string[] {
   if (method === "PUT") return search.has("if") ? ["rotate", "if"] : ["rotate"];
+  if (operation === "value" && method === "DELETE") return search.has("if") ? ["if"] : [];
   if (operation === "restore") return search.has("if") ? ["at", "if"] : ["at"];
   if (operation === "aside") return ["at"];
   return [];
@@ -103,9 +105,14 @@ async function readCapped(request: Request, max: number): Promise<Uint8Array> {
   return bytes;
 }
 
+function bytesAnswer(bytes: Uint8Array | null): Response {
+  if (!bytes) return new Response(null, { status: 404 });
+  return new Response(bytes as BodyInit, { status: 200, headers: { "Content-Type": BYTES_TYPE } });
+}
+
 function stampOf(search: URLSearchParams): number | null {
-  const at = Number(search.get("at"));
-  return search.has("at") && Number.isSafeInteger(at) && at >= 0 ? at : null;
+  const at = search.get("at");
+  return at !== null && isStampName(at) ? Number(at) : null;
 }
 
 export function storageRoute(options: StorageRouteOptions): StorageRoute {
@@ -148,10 +155,10 @@ export function storageRoute(options: StorageRouteOptions): StorageRoute {
     if (params.length !== wants.length || !wants.every((p) => search.getAll(p).length === 1)) return refuse("key");
     const adapter = await adapterFor(host);
 
-    if (method === "GET") {
+    if (operation === "asides") return Response.json(await adapter.listAsides(key));
+    if (method === "GET" && operation !== "aside") {
       const bytes = operation === "value" ? await adapter.get(key) : await adapter.getBackup(key);
-      if (!bytes) return new Response(null, { status: 404 });
-      return new Response(bytes as BodyInit, { status: 200, headers: { "Content-Type": BYTES_TYPE } });
+      return bytesAnswer(bytes);
     }
     if (method === "PUT") {
       const rotate = search.get("rotate");
@@ -161,12 +168,19 @@ export function storageRoute(options: StorageRouteOptions): StorageRoute {
       const landed = await adapter.put(key, await readCapped(request, maxBytes), rotate === "1", ifCurrent);
       return new Response(null, { status: landed ? 204 : 412 });
     }
-    if (method === "DELETE") {
-      await adapter.delete(key);
-      return new Response(null, { status: 204 });
+    if (method === "DELETE" && operation === "value") {
+      const removed = await adapter.delete(key, search.get("if") ?? undefined);
+      return new Response(null, { status: removed ? 204 : 412 });
     }
     const at = stampOf(search);
     if (at === null) return refuse("key");
+    if (operation === "aside" && method === "GET") return bytesAnswer(await adapter.getAside(key, at));
+    if (operation === "aside" && method === "DELETE") {
+      await adapter.deleteAside(key, at);
+      return new Response(null, { status: 204 });
+    }
+    // Both make a copy set aside, so both stop at the bound until the page prunes.
+    if ((await adapter.listAsides(key)).length >= MAX_ASIDES) throw new StorageFullError();
     if (operation === "aside") {
       await adapter.setAside(key, at);
       return new Response(null, { status: 204 });

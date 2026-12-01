@@ -185,17 +185,21 @@ every restore (the value the restore replaces). The policy:
   and nothing is rotated away; a `remove` leaves them too. Copies stay few
   because they come only from a damaged value or a restore the game asked
   for.
-- **Retrieval today.** The file store keeps them beside the key as
-  `<file>.unreadable-<ms>`, holding exactly the bytes, so a player or support
-  can copy one out by hand; a game that sets one aside should say where. In
-  IndexedDB they are `unreadable:<key>:<ms>` records that only the database
-  tools reach.
-- **Retrieval and pruning to come (#2).** `asides(key)` lists a key's copies
-  (stamp and size, newest first), `readAside(key, at)` reads one, and
-  `pruneAsides(key, keepNewest)` removes all but the newest few, only when the
-  game calls it, never on its own. The route will refuse `aside` and
-  `restore` as `full` once a key holds 32 copies, so a page cannot fill the
-  disk with them; the game prunes, and then saving goes on.
+- **Retrieval.** `asides(key)` lists a key's copies (stamp and size, newest
+  first) and `readAside(key, at)` reads one, so a game can show them to the
+  player or hand one to support. The file store also keeps them beside the
+  key as `<file>.unreadable-<ms>`, holding exactly the bytes, so a player or
+  support can copy one out by hand; in IndexedDB they are
+  `unreadable:<key>:<ms>` records. A copy that is a link is never listed,
+  read or removed.
+- **Pruning.** `pruneAsides(key, keepNewest)` removes all but the newest few,
+  only when the game calls it, never on its own.
+- **The bound.** The shell's route refuses `aside` and `restore` as `full`
+  once a key holds `MAX_ASIDES` (32) copies, so a page cannot fill the disk
+  with them. A restore, or a checked write over a value the check refuses,
+  then rejects with `StorageFullError`; the game prunes, and saving goes on.
+  A restore is refused at the bound even when it would set nothing aside,
+  since the route does not read the value first.
 
 ## Limits
 
@@ -221,10 +225,9 @@ What the store defends against, and what it does not:
   two file stores on one folder.
 - **Accidents, not a local attacker.** The store survives crashes, power
   cuts, a scanner holding a file, links planted at or below a store folder,
-  and pages of other games reaching another game's folder. It does not yet
-  defend against a page filling the disk: until #2 bounds them, a page can
-  make any number of copies set aside (`aside` and `restore`), each up to
-  64 MiB. It does not defend against a program running as
+  and pages of other games reaching another game's folder. A page can still
+  fill the disk within the bounds: up to `MAX_ASIDES` copies set aside per
+  key, each up to 64 MiB, across as many keys as it writes. It does not defend against a program running as
   the same user: that program can read and change the folder directly, or
   swap a folder for a link between the store's `lstat` and its write (#6).
   The link checks guard against accidents and planted links, not against a

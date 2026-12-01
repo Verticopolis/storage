@@ -1,5 +1,6 @@
 import { holds } from "./digest.ts";
-import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
+import { isStampName } from "./keys.ts";
+import { createGameStore, type AsideCopy, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
 
 /**
  * A store that keeps everything in memory, for tests and for a page with no
@@ -46,9 +47,30 @@ export class MemoryAdapter implements StorageAdapter {
     return true;
   }
 
-  async delete(key: string): Promise<void> {
-    this.current.delete(key);
+  async delete(key: string, ifCurrent?: string): Promise<boolean> {
+    if (!holds(this.current.get(key) ?? null, ifCurrent)) return false;
     this.backups.delete(key);
+    this.current.delete(key);
+    return true;
+  }
+
+  async listAsides(key: string): Promise<AsideCopy[]> {
+    const prefix = `${key}.unreadable-`;
+    const copies: AsideCopy[] = [];
+    for (const [name, bytes] of this.setAsideCopies) {
+      const stamp = name.slice(prefix.length);
+      if (name.startsWith(prefix) && isStampName(stamp)) copies.push({ at: Number(stamp), size: bytes.byteLength });
+    }
+    return copies;
+  }
+
+  async getAside(key: string, at: number): Promise<Uint8Array | null> {
+    const bytes = this.setAsideCopies.get(`${key}.unreadable-${at}`);
+    return bytes ? new Uint8Array(bytes) : null;
+  }
+
+  async deleteAside(key: string, at: number): Promise<void> {
+    this.setAsideCopies.delete(`${key}.unreadable-${at}`);
   }
 
   async list(): Promise<string[]> {
