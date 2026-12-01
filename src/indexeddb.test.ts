@@ -157,6 +157,53 @@ describe("IndexedDB store", () => {
     ]);
   });
 
+  it("lists copies set aside from their size records, never reading a copy", async () => {
+    const shared = new IDBFactory();
+    let clock = 5;
+    const store = await openIndexedDbStore("sizes", { indexedDB: shared, locks: null, now: () => clock++ });
+    await store.write("slot", new Uint8Array([1]));
+    await store.write("slot", new Uint8Array([2, 2, 2]));
+    expect(await store.restoreBackup("slot")).toBe(true);
+    await store.write("slot", new Uint8Array([4, 4]));
+    expect(await store.restoreBackup("slot")).toBe(true);
+    const get = vi.spyOn(IDBObjectStore.prototype, "get");
+    const getAll = vi.spyOn(IDBObjectStore.prototype, "getAll");
+    try {
+      expect(await store.asides("slot")).toEqual([
+        { at: 6, size: 2 },
+        { at: 5, size: 3 },
+      ]);
+      expect(get).not.toHaveBeenCalled();
+      for (const [range] of getAll.mock.calls)
+        expect(String((range as IDBKeyRange).lower)).toMatch(/^unreadable-size:/);
+      expect(await store.pruneAsides("slot", 1)).toBe(1);
+    } finally {
+      get.mockRestore();
+      getAll.mockRestore();
+    }
+    await store.close();
+    // A copy with no size record (one an earlier build wrote) is read alone.
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = shared.open("vc-storage-sizes", 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const left = await new Promise<IDBValidKey[]>((resolve, reject) => {
+      const tx = db.transaction("values", "readwrite");
+      const values = tx.objectStore("values");
+      values.delete("unreadable-size:slot:6");
+      const request = values.getAllKeys();
+      tx.oncomplete = () => resolve(request.result);
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+    // The pruned copy took its size record with it.
+    expect(left.filter((k) => String(k).startsWith("unreadable")).sort()).toEqual(["unreadable:slot:6"]);
+    const reopened = await openIndexedDbStore("sizes", { indexedDB: shared, locks: null });
+    expect(await reopened.asides("slot")).toEqual([{ at: 6, size: 2 }]);
+    await reopened.close();
+  });
+
   it("lets go of its database when closed, so it can be deleted", async () => {
     const shared = new IDBFactory();
     const store = await openIndexedDbStore("closing", { indexedDB: shared, locks: null });

@@ -29,8 +29,11 @@ interface GameStore {
   read(key: string): Promise<Uint8Array | null>;
   readBackup(key: string): Promise<Uint8Array | null>;
   write(key: string, bytes: Uint8Array): Promise<void>;
-  remove(key: string): Promise<void>; // the value and its backup
+  remove(key: string, ifCurrent?: string): Promise<boolean>; // the value and its backup
   restoreBackup(key: string): Promise<boolean>;
+  asides(key: string): Promise<AsideCopy[]>; // { at, size }, newest first
+  readAside(key: string, at: number): Promise<Uint8Array | null>;
+  pruneAsides(key: string, keepNewest: number): Promise<number>;
   keys(prefix?: string): Promise<string[]>; // sorted
   flush(): Promise<void>; // settles after every earlier call, landed or not
   close(): Promise<void>; // the same, then refuses the rest
@@ -43,7 +46,16 @@ interface GameStore {
   transaction.
 - **A backup.** Each write moves the value it replaces to the key's backup.
   `restoreBackup` puts the backup back after copying the current value aside
-  under a name of its own, which the store never deletes.
+  under a name of its own, which only `pruneAsides` removes.
+- **Copies set aside.** `asides(key)` lists a key's copies (their stamp and
+  size, newest first), `readAside(key, at)` reads one, and
+  `pruneAsides(key, keepNewest)` removes all but the newest few. Only a prune
+  removes them: a `remove` leaves them. In a desktop shell a key holds at most
+  `MAX_ASIDES` (32): past that, a restore or a write that would set a value
+  aside rejects with `StorageFullError` until the game prunes.
+- **A conditional remove.** `remove(key, digestOf(bytes))` removes the value
+  only while it is still `bytes` (`NO_VALUE` for "holds nothing"), and answers
+  false, changing nothing, when it is not.
 - **A check.** Pass `check(key, bytes)` to have bad bytes refused: a write of
   bytes it refuses rejects with `StorageInvalidError` and writes nothing; a
   current value it refuses is set aside instead of becoming the backup; and a
@@ -103,14 +115,18 @@ extension), and does not end the way the store's own files do (`.bak`,
 Every rejection is a `StorageError` with a stable `code` and a fixed message
 that never holds a path, a key or the bytes, so it is safe to log:
 
-| Code          | Error                     | When                                              |
-| ------------- | ------------------------- | ------------------------------------------------- |
-| `full`        | `StorageFullError`        | the disk or the browser's quota has no room       |
-| `unavailable` | `StorageUnavailableError` | no IndexedDB, a read-only folder, no shell answer |
-| `key`         | `StorageKeyError`         | a key that breaks the rules, or names a folder    |
-| `too-large`   | `StorageTooLargeError`    | a value over `MAX_VALUE_BYTES`                    |
-| `invalid`     | `StorageInvalidError`     | the `check` refused the bytes                     |
-| `io`          | `StorageIoError`          | anything else                                     |
+| Code          | Error                     | When                                                              |
+| ------------- | ------------------------- | ----------------------------------------------------------------- |
+| `full`        | `StorageFullError`        | no room on the disk or in the quota, or too many copies set aside |
+| `unavailable` | `StorageUnavailableError` | no IndexedDB, a read-only folder, no shell answer                 |
+| `key`         | `StorageKeyError`         | a key that breaks the rules, or names a folder                    |
+| `too-large`   | `StorageTooLargeError`    | a value over `MAX_VALUE_BYTES`                                    |
+| `invalid`     | `StorageInvalidError`     | the `check` refused the bytes                                     |
+| `io`          | `StorageIoError`          | anything else                                                     |
+
+In the shell, `full` also comes when a key already keeps `MAX_ASIDES` copies
+set aside and a write or a restore needs to set one more aside: prune with
+`pruneAsides` and retry.
 
 A game turns the code into words for the player, such as "Saving is off: the
 disk is full."

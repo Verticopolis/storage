@@ -11,14 +11,20 @@ import type { StorageErrorCode } from "./errors.ts";
  * | GET    value/<key>                   | get       | 200 bytes, or 404            |
  * | GET    backup/<key>                  | getBackup | 200 bytes, or 404            |
  * | PUT    value/<key>?rotate=1|0[&if=c] | put       | 204, or 412 when `c` fails   |
- * | POST   aside/<key>?at=<ms>           | setAside  | 204                          |
- * | POST   restore/<key>?at=<ms>[&if=d]  | restore   | 200 JSON `{"restored":bool}` |
- * | DELETE value/<key>                   | delete    | 204                          |
+ * | POST   aside/<key>?at=<ms>           | setAside  | 204, or 507 `full`           |
+ * | POST   restore/<key>?at=<ms>[&if=d]  | restore   | 200 JSON `{"restored":bool}`, or 507 `full` |
+ * | DELETE value/<key>[?if=c]            | delete    | 204, or 412 when `c` fails   |
+ * | GET    asides/<key>                  | listAsides | 200 JSON `[{"at":ms,"size":n}]` |
+ * | GET    aside/<key>?at=<ms>           | getAside  | 200 bytes, or 404            |
+ * | DELETE aside/<key>?at=<ms>           | deleteAside | 204                        |
  * | GET    keys                          | list      | 200 JSON array of keys       |
  *
- * `if` makes a write or a restore conditional (`StorageAdapter.put` and
- * `restore`): `c` is the current value's digest or `none`, `d` the backup's
- * digest.
+ * `if` makes a write, a remove or a restore conditional (`StorageAdapter.put`,
+ * `delete` and `restore`): `c` is the current value's digest or `none`, `d`
+ * the backup's digest.
+ *
+ * A key holds at most `MAX_ASIDES` copies set aside: past that, `aside` and
+ * `restore` are refused as `full` until the page prunes some.
  *
  * A refusal answers JSON `{"code": <StorageErrorCode>}` with the status below.
  * A host the shell keeps no store for is refused as `unavailable`. Every

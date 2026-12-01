@@ -80,6 +80,34 @@ try {
   });
   check("two tabs each finish their writes", after.now === 39 || after.now === 139, after);
   check("the backup is a real earlier value", typeof after.bak === "number" && after.bak !== after.now, after);
+
+  // Copies set aside: listed per key, newest first, read back and pruned, with
+  // no other key's copies (a key that starts with this one) mixed in.
+  const asides = await two.evaluate(async () => {
+    const { openIndexedDbStore } = (globalThis as never as { storage: typeof import("../src/indexeddb.ts") }).storage;
+    let clock = 1000;
+    const store = await openIndexedDbStore("browser-check", { now: () => clock++ });
+    for (const key of ["kept", "kept.b", "kept_c"]) {
+      await store.write(key, new Uint8Array([1]));
+      await store.write(key, new Uint8Array([2]));
+      await store.restoreBackup(key);
+      await store.write(key, new Uint8Array([3]));
+      await store.restoreBackup(key);
+    }
+    const listed = await store.asides("kept");
+    const read = [...((await store.readAside("kept", listed[1]?.at ?? -1)) ?? [])];
+    const pruned = await store.pruneAsides("kept", 1);
+    return { listed, read, pruned, left: await store.asides("kept"), others: (await store.asides("kept.b")).length };
+  });
+  check(
+    "copies set aside are listed, read and pruned per key",
+    JSON.stringify(asides.listed) === '[{"at":1001,"size":1},{"at":1000,"size":1}]' &&
+      JSON.stringify(asides.read) === "[2]" &&
+      asides.pruned === 1 &&
+      JSON.stringify(asides.left) === '[{"at":1001,"size":1}]' &&
+      asides.others === 2,
+    asides,
+  );
 } finally {
   await browser.close();
 }

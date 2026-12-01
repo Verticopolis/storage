@@ -9,7 +9,10 @@ import type { GameStore, ValueCheck } from "./store.ts";
  *
  * Each key is tracked on its own, in a marker the store keeps:
  * 1. A key not yet seen is copied in, read back and compared byte for byte,
- *    and only then marked "copied". A key the store already holds is marked
+ *    and only then marked "copied". A read-back that differs is removed, but
+ *    only while it is the only thing the key holds and still those bytes, so
+ *    a value another write left there is never lost; the key is listed in
+ *    `failed`, and the next start finds what the store holds. A key the store already holds is marked
  *    "copied" without writing: what the game wrote to the store is newer than
  *    anything in the old place.
  * 2. On a later start, the old copy of a "copied" key is removed, and the key
@@ -208,8 +211,15 @@ export async function migrateLegacy(
         await store.write(entry.key, entry.bytes);
         const back = await store.read(entry.key);
         if (!back || !same(back, entry.bytes)) {
-          // Never leave a bad copy behind: the next start would take it as newer.
-          await store.remove(entry.key);
+          // Never leave a bad copy behind: the next start would take it as
+          // newer. Only a copy of this run's own is removed, though: a write
+          // to an empty key leaves no backup, so a backup means either another
+          // write came after this one (its value is newer than the old copy)
+          // or the key held only a backup before this run. Both keep the
+          // value, so in the second case a bad copy stays (#15). The remove is
+          // also conditional on the bytes read back, so a write landing in
+          // between is never removed either.
+          if (back && !(await store.readBackup(entry.key))) await store.remove(entry.key, digestOf(back));
           throw new StorageIoError();
         }
       }

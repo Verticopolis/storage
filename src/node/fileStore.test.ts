@@ -108,6 +108,38 @@ describe("file store", () => {
     expect(await readdir(outside)).toEqual(["secret"]);
   });
 
+  it.skipIf(isWindows)("never lists, reads or removes a copy set aside that is a link", async () => {
+    const dir = folder();
+    const outside = folder();
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(outside, "secret"), "secret");
+    const store = await createFileStore(dir);
+    await store.write("slot", bytes(1));
+    await writeFile(join(dir, "slot.unreadable-5"), bytes(5));
+    await writeFile(join(dir, "slot.unreadable-07"), bytes(7));
+    await symlink(join(outside, "secret"), join(dir, "slot.unreadable-6"));
+    expect(await store.asides("slot")).toEqual([{ at: 5, size: 1 }]);
+    await expect(store.readAside("slot", 6)).rejects.toBeInstanceOf(StorageKeyError);
+    expect(await store.pruneAsides("slot", 0)).toBe(1);
+    await expect(store.readAside("slot", 6)).rejects.toBeInstanceOf(StorageKeyError);
+    expect(await readFile(join(outside, "secret"), "utf8")).toBe("secret");
+    expect((await readdir(dir)).sort()).toEqual(["slot", "slot.unreadable-07", "slot.unreadable-6"]);
+  });
+
+  it("keeps a copy set aside as a file beside its key, and prunes it from disk", async () => {
+    const dir = folder();
+    const store = await createFileStore(dir, { now: () => 42 });
+    await store.write("autosave/one.sav", bytes(1));
+    await store.write("autosave/one.sav", bytes(2));
+    expect(await store.restoreBackup("autosave/one.sav")).toBe(true);
+    expect(new Uint8Array(await readFile(join(dir, "autosave", "one.sav.unreadable-42")))).toEqual(bytes(2));
+    expect(await store.asides("autosave/one.sav")).toEqual([{ at: 42, size: 1 }]);
+    expect(await store.asides("autosave/none.sav")).toEqual([]);
+    expect(await store.asides("nowhere/none.sav")).toEqual([]);
+    expect(await store.pruneAsides("autosave/one.sav", 0)).toBe(1);
+    expect((await readdir(join(dir, "autosave"))).sort()).toEqual(["one.sav", "one.sav.bak"]);
+  });
+
   it.runIf(isWindows)("never follows a junction inside its folder", async () => {
     const dir = folder();
     const outside = folder();

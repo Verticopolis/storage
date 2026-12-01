@@ -1,5 +1,5 @@
 import { StorageInvalidError, StorageIoError, StorageUnavailableError } from "./errors.ts";
-import { checkKey, checkPrefix, checkSize } from "./keys.ts";
+import { checkKey, checkPrefix, checkSize, checkStamp } from "./keys.ts";
 import { conditionOf, digestOf } from "./digest.ts";
 import { Queue, type WriteOutcome } from "./queue.ts";
 
@@ -31,14 +31,32 @@ export interface GameStore {
    * refuses `bytes`.
    */
   write(key: string, bytes: Uint8Array): Promise<void>;
-  /** Remove the value under `key` and its backup. Copies set aside stay. */
-  remove(key: string): Promise<void>;
+  /**
+   * Remove the value under `key` and its backup. Copies set aside stay. With
+   * `ifCurrent` (a `digestOf`, or `NO_VALUE`), only while the value is still
+   * that one: false, and nothing changes, when it is not. True otherwise; so
+   * with `NO_VALUE` on a key that holds only a backup, that backup goes.
+   */
+  remove(key: string, ifCurrent?: string): Promise<boolean>;
   /**
    * Put the backup back as the current value, after copying the current value
-   * aside under a name of its own that the store never deletes. False, and
+   * aside under a name of its own, which only `pruneAsides` removes. False, and
    * nothing changes, when there is no backup or the `check` refuses it.
    */
   restoreBackup(key: string): Promise<boolean>;
+  /** The copies of `key` set aside (by a restore, or because the `check`
+   *  refused a value a write replaced), newest first. A `remove` leaves
+   *  them, so a key with no value can still have some. */
+  asides(key: string): Promise<AsideCopy[]>;
+  /** The copy of `key` set aside at `at` (as `asides` lists it), or null
+   *  when there is none. */
+  readAside(key: string, at: number): Promise<Uint8Array | null>;
+  /**
+   * Remove every copy of `key` set aside except the newest `keepNewest` (a
+   * whole number, 0 or more; anything else is a `TypeError`). The store never
+   * removes one on its own: only this call does. Answers how many it removed.
+   */
+  pruneAsides(key: string, keepNewest: number): Promise<number>;
   /** The keys that hold a value, sorted, optionally only those starting with `prefix`. */
   keys(prefix?: string): Promise<string[]>;
   /** Settles once every call made before it has settled. It never rejects
@@ -53,6 +71,13 @@ export interface GameStore {
    * `StorageUnavailableError`. Closing twice is fine.
    */
   close(): Promise<void>;
+}
+
+/** A copy set aside: when (its stamp, in milliseconds since 1970, which
+ *  names it) and how many bytes it holds. */
+export interface AsideCopy {
+  readonly at: number;
+  readonly size: number;
 }
 
 /**
@@ -94,15 +119,24 @@ export interface StorageAdapter {
    *  nothing, when it does not. */
   put(key: string, bytes: Uint8Array, rotate: boolean, ifCurrent?: string): Promise<boolean>;
   /** Copies the current value, if any, to a copy stamped `at` (milliseconds
-   *  since 1970) that the store never deletes. The current value stays. */
+   *  since 1970), or the next stamp no copy holds, which only `deleteAside`
+   *  removes. The current value stays. */
   setAside(key: string, at: number): Promise<void>;
   /** Copies the current value aside as `setAside` does, then puts the backup
    *  back as the current value (the backup stays). False, changing nothing,
    *  when there is no backup, or with `ifBackup` when the backup is not the
    *  value with that digest. */
   restore(key: string, at: number, ifBackup?: string): Promise<boolean>;
-  /** Removes the current value and the backup. */
-  delete(key: string): Promise<void>;
+  /** Removes the current value and the backup, the backup first. With
+   *  `ifCurrent`, only while the current value meets it, answering false and
+   *  changing nothing when it does not. */
+  delete(key: string, ifCurrent?: string): Promise<boolean>;
+  /** The key's copies set aside, in any order. */
+  listAsides(key: string): Promise<AsideCopy[]>;
+  /** The key's copy set aside at `at`, or null. */
+  getAside(key: string, at: number): Promise<Uint8Array | null>;
+  /** Removes the key's copy set aside at `at`; nothing when there is none. */
+  deleteAside(key: string, at: number): Promise<void>;
   /** Every key holding a value, in any order. */
   list(): Promise<string[]>;
   /** Lets go of anything the adapter holds open. Optional. */
@@ -112,6 +146,8 @@ export interface StorageAdapter {
 /** How many times a write or a restore checks again after another store
  *  changed the value under it, before it gives up with `StorageIoError`. */
 const ATTEMPTS = 3;
+
+const newestFirst = (copies: AsideCopy[]) => copies.sort((a, b) => b.at - a.at);
 
 /** A `GameStore` over `adapter`: checks every key and value, and queues every call. */
 export function createGameStore(adapter: StorageAdapter, options: StoreOptions = {}): GameStore {
@@ -153,7 +189,7 @@ export function createGameStore(adapter: StorageAdapter, options: StoreOptions =
       const checked = conditionOf(current);
       if (current && !(await good(key, current))) {
         // Known bad bytes never become the backup; they are kept aside instead.
-        await adapter.setAside(key, now());
+        await adapter.setAside(key, checkStamp(now()));
         if (await adapter.put(key, bytes, false, checked)) return;
       } else if (await adapter.put(key, bytes, true, checked)) return;
     }
@@ -185,7 +221,7 @@ export function createGameStore(adapter: StorageAdapter, options: StoreOptions =
       const backup = await adapter.getBackup(key);
       if (!backup || !(await good(key, backup))) return false;
       const digest = digestOf(backup);
-      if (await adapter.restore(key, now(), digest)) {
+      if (await adapter.restore(key, checkStamp(now()), digest)) {
         if (check) known.set(key, digest);
         return true;
       }
@@ -207,11 +243,34 @@ export function createGameStore(adapter: StorageAdapter, options: StoreOptions =
       if (closed) throw new StorageUnavailableError();
       return queue.addWrite(key, new Uint8Array(bytes), (all) => putNewest(key, all));
     },
-    remove: async (key) =>
-      queued(checkKey(key), async () => {
+    remove: async (key, ifCurrent) => {
+      checkKey(key);
+      if (ifCurrent !== undefined && typeof ifCurrent !== "string") throw new TypeError("ifCurrent is a digest");
+      return queued(key, async () => {
         known.delete(key);
-        await adapter.delete(key);
-      }),
+        return adapter.delete(key, ifCurrent);
+      });
+    },
+    asides: async (key) => queued(checkKey(key), async () => newestFirst(await adapter.listAsides(key))),
+    readAside: async (key, at) => {
+      checkKey(key);
+      checkStamp(at);
+      return queued(key, () => adapter.getAside(key, at));
+    },
+    pruneAsides: async (key, keepNewest) => {
+      checkKey(key);
+      if (!Number.isSafeInteger(keepNewest) || keepNewest < 0) {
+        throw new TypeError("keepNewest is a whole number, 0 or more");
+      }
+      return queued(key, async () => {
+        // Oldest first, so a prune that fails part-way keeps the newer copies.
+        const old = newestFirst(await adapter.listAsides(key))
+          .slice(keepNewest)
+          .reverse();
+        for (const copy of old) await adapter.deleteAside(key, copy.at);
+        return old.length;
+      });
+    },
     restoreBackup: async (key) => queued(checkKey(key), () => restore(key)),
     keys: async (prefix = "") => {
       checkPrefix(prefix);

@@ -15,9 +15,25 @@ export {
   errorFor,
   type StorageErrorCode,
 } from "./errors.ts";
-export { MAX_KEY_LENGTH, MAX_KEY_SEGMENTS, MAX_VALUE_BYTES, checkKey, isKey, isKeyPrefix } from "./keys.ts";
+export {
+  MAX_ASIDES,
+  MAX_KEY_LENGTH,
+  MAX_KEY_SEGMENTS,
+  MAX_VALUE_BYTES,
+  checkKey,
+  isKey,
+  isKeyPrefix,
+  isStamp,
+} from "./keys.ts";
 export { NO_VALUE, digestOf, holds } from "./digest.ts";
-export { createGameStore, type GameStore, type StorageAdapter, type StoreOptions, type ValueCheck } from "./store.ts";
+export {
+  createGameStore,
+  type AsideCopy,
+  type GameStore,
+  type StorageAdapter,
+  type StoreOptions,
+  type ValueCheck,
+} from "./store.ts";
 export { MemoryAdapter, memoryStore } from "./memory.ts";
 export {
   DEFAULT_MARKER_KEY,

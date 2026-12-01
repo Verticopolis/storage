@@ -1,6 +1,7 @@
 import { errorFor, StorageError, StorageIoError, StorageUnavailableError } from "./errors.ts";
 import { ANSWER_HEADER, BYTES_TYPE, CLOSE_HOOK, REQUEST_HEADER, ROUTE_PREFIX } from "./protocol.ts";
-import { createGameStore, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
+import { isStamp } from "./keys.ts";
+import { createGameStore, type AsideCopy, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
 
 /**
  * The store for a page inside a desktop shell: every operation is a request
@@ -98,8 +99,29 @@ class ShellAdapter implements StorageAdapter {
     return body.restored;
   }
 
-  async delete(key: string): Promise<void> {
-    await this.send(`value/${key}`, [204], { method: "DELETE" });
+  async delete(key: string, ifCurrent?: string): Promise<boolean> {
+    const condition = ifCurrent === undefined ? "" : `?if=${encodeURIComponent(ifCurrent)}`;
+    const response = await this.send(`value/${key}${condition}`, [204, 412], { method: "DELETE" });
+    return response.status === 204;
+  }
+
+  async listAsides(key: string): Promise<AsideCopy[]> {
+    const response = await this.send(`asides/${key}`, [200]);
+    const copies: unknown = await response.json().catch(() => null);
+    const valid = (c: unknown): c is AsideCopy => {
+      const { at, size } = (c ?? {}) as { at?: unknown; size?: unknown };
+      return isStamp(at) && isStamp(size);
+    };
+    if (!Array.isArray(copies) || !copies.every(valid)) throw new StorageIoError();
+    return copies.map(({ at, size }) => ({ at, size }));
+  }
+
+  getAside(key: string, at: number) {
+    return this.bytes(`aside/${key}?at=${at}`);
+  }
+
+  async deleteAside(key: string, at: number): Promise<void> {
+    await this.send(`aside/${key}?at=${at}`, [204], { method: "DELETE" });
   }
 
   async list(): Promise<string[]> {
