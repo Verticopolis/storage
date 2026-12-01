@@ -1,6 +1,6 @@
 import { StorageError, StorageFullError, StorageIoError, StorageUnavailableError } from "./errors.ts";
 import { holds } from "./digest.ts";
-import { isStampName } from "./keys.ts";
+import { isStampName, nextStamp } from "./keys.ts";
 import { createGameStore, type AsideCopy, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
 
 /**
@@ -17,6 +17,8 @@ const VALUES = "values";
 const CURRENT = "cur:";
 const BACKUP = "bak:";
 const ASIDE = "unreadable:";
+/** Each copy's size, kept beside it so a listing never reads the copies. */
+const ASIDE_SIZE = "unreadable-size:";
 
 export interface IndexedDbOptions extends StoreOptions {
   /** The IndexedDB to use; the page's own by default. */
@@ -32,12 +34,15 @@ function done<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
-/** The first copy-aside name for `key` at or after `at` that holds nothing,
- *  so two copies stamped in the same millisecond never replace each other. */
-async function freeAside(s: IDBObjectStore, key: string, at: number): Promise<string> {
+/** Keeps `bytes` as a copy of `key` set aside, with its size record, at the
+ *  first stamp at or after `at` that no copy holds, so two copies stamped in
+ *  the same millisecond never replace each other. Runs in the caller's
+ *  transaction, so the copy and its size land together. */
+async function putAside(s: IDBObjectStore, key: string, at: number, bytes: Uint8Array): Promise<void> {
   let stamp = at;
-  while ((await done(s.count(`${ASIDE}${key}:${stamp}`))) > 0) stamp++;
-  return `${ASIDE}${key}:${stamp}`;
+  while ((await done(s.count(`${ASIDE}${key}:${stamp}`))) > 0) stamp = nextStamp(stamp);
+  s.put(bytes, `${ASIDE}${key}:${stamp}`);
+  await done(s.put(bytes.byteLength, `${ASIDE_SIZE}${key}:${stamp}`));
 }
 
 function committed(tx: IDBTransaction): Promise<void> {
@@ -121,7 +126,7 @@ class IndexedDbAdapter implements StorageAdapter {
   setAside(key: string, at: number): Promise<void> {
     return this.tx("readwrite", async (s) => {
       const before = bytesOf(await done(s.get(CURRENT + key)));
-      if (before) await done(s.put(before, await freeAside(s, key, at)));
+      if (before) await putAside(s, key, at, before);
     });
   }
 
@@ -130,7 +135,7 @@ class IndexedDbAdapter implements StorageAdapter {
       const backup = bytesOf(await done(s.get(BACKUP + key)));
       if (!backup || !holds(backup, ifBackup)) return false;
       const before = bytesOf(await done(s.get(CURRENT + key)));
-      if (before) s.put(before, await freeAside(s, key, at));
+      if (before) await putAside(s, key, at, before);
       await done(s.put(backup, CURRENT + key));
       return true;
     });
@@ -148,15 +153,24 @@ class IndexedDbAdapter implements StorageAdapter {
   listAsides(key: string): Promise<AsideCopy[]> {
     return this.tx("readonly", async (s) => {
       // A key's copies sort between "unreadable:<key>:" and "unreadable:<key>;",
-      // and no key holds a ":", so no other key's copies fall in between.
-      const range = IDBKeyRange.bound(`${ASIDE}${key}:`, `${ASIDE}${key};`, false, true);
-      const [names, values] = await Promise.all([done(s.getAllKeys(range)), done(s.getAll(range))]);
+      // and no key holds a ":", so no other key's copies fall in between. The
+      // sizes come from their records, so no copy's bytes are read.
+      const range = (prefix: string) => IDBKeyRange.bound(`${prefix}${key}:`, `${prefix}${key};`, false, true);
+      const [names, sizeNames, sizes] = await Promise.all([
+        done(s.getAllKeys(range(ASIDE))),
+        done(s.getAllKeys(range(ASIDE_SIZE))),
+        done(s.getAll(range(ASIDE_SIZE))),
+      ]);
+      const sizeOf = new Map(sizeNames.map((name, i) => [String(name).slice(ASIDE_SIZE.length), sizes[i]]));
       const copies: AsideCopy[] = [];
-      names.forEach((name, i) => {
+      for (const name of names) {
         const stamp = String(name).slice(ASIDE.length + key.length + 1);
-        const bytes = bytesOf(values[i]);
-        if (isStampName(stamp) && bytes) copies.push({ at: Number(stamp), size: bytes.byteLength });
-      });
+        if (!isStampName(stamp)) continue;
+        let size = sizeOf.get(`${key}:${stamp}`);
+        // A copy with no size record: read it alone, one at a time.
+        if (!Number.isSafeInteger(size)) size = bytesOf(await done(s.get(name)))?.byteLength;
+        if (size !== undefined) copies.push({ at: Number(stamp), size: size as number });
+      }
       return copies;
     });
   }
@@ -167,6 +181,7 @@ class IndexedDbAdapter implements StorageAdapter {
 
   deleteAside(key: string, at: number): Promise<void> {
     return this.tx("readwrite", async (s) => {
+      s.delete(`${ASIDE_SIZE}${key}:${at}`);
       await done(s.delete(`${ASIDE}${key}:${at}`));
     });
   }

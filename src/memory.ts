@@ -1,5 +1,5 @@
 import { holds } from "./digest.ts";
-import { isStampName } from "./keys.ts";
+import { isStampName, nextStamp } from "./keys.ts";
 import { createGameStore, type AsideCopy, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
 
 /**
@@ -35,7 +35,7 @@ export class MemoryAdapter implements StorageAdapter {
     const before = this.current.get(key);
     if (!before) return;
     let stamp = at;
-    while (this.setAsideCopies.has(`${key}.unreadable-${stamp}`)) stamp++;
+    while (this.setAsideCopies.has(`${key}.unreadable-${stamp}`)) stamp = nextStamp(stamp);
     this.setAsideCopies.set(`${key}.unreadable-${stamp}`, before);
   }
 

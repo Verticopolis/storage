@@ -131,6 +131,31 @@ export function storeContract(label: string, open: OpenStore): void {
       expect(await store.keys()).toEqual(["other"]);
     });
 
+    it("refuses a clock that cannot stamp a copy, setting nothing aside", async () => {
+      for (const at of [1000.5, -1, Number.NaN]) {
+        const name = fresh();
+        const plain = await open(name);
+        await plain.write("slot", bytes(1));
+        await plain.write("slot", bytes(2));
+        const store = await open(name, { now: () => at });
+        await expect(store.restoreBackup("slot")).rejects.toBeInstanceOf(StorageKeyError);
+        expect(await store.read("slot")).toEqual(bytes(2));
+        expect(await store.asides("slot")).toEqual([]);
+      }
+    });
+
+    it("refuses a copy past the largest stamp instead of searching forever", async () => {
+      const store = await open(fresh(), { now: () => Number.MAX_SAFE_INTEGER });
+      await store.write("slot", bytes(1));
+      await store.write("slot", bytes(2));
+      expect(await store.restoreBackup("slot")).toBe(true);
+      await store.write("slot", bytes(3));
+      // The one stamp the clock gives is taken, and there is none after it.
+      await expect(store.restoreBackup("slot")).rejects.toBeInstanceOf(StorageKeyError);
+      expect(await store.read("slot")).toEqual(bytes(3));
+      expect(await store.asides("slot")).toEqual([{ at: Number.MAX_SAFE_INTEGER, size: 1 }]);
+    });
+
     it("refuses a bad stamp or count for copies set aside, before anything is queued", async () => {
       const store = await open(fresh());
       for (const at of [-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 2, "1" as unknown as number]) {

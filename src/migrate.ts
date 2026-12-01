@@ -212,9 +212,11 @@ export async function migrateLegacy(
         const back = await store.read(entry.key);
         if (!back || !same(back, entry.bytes)) {
           // Never leave a bad copy behind: the next start would take it as
-          // newer. Only a copy of this run's own is removed, though: the key
-          // was empty, so a backup means another write came after this one,
-          // and the value it left is newer than the old copy. The remove is
+          // newer. Only a copy of this run's own is removed, though: a write
+          // to an empty key leaves no backup, so a backup means either another
+          // write came after this one (its value is newer than the old copy)
+          // or the key held only a backup before this run. Both keep the
+          // value, so in the second case a bad copy stays (#15). The remove is
           // also conditional on the bytes read back, so a write landing in
           // between is never removed either.
           if (back && !(await store.readBackup(entry.key))) await store.remove(entry.key, digestOf(back));

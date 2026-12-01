@@ -4,7 +4,7 @@ import writeFileAtomic from "write-file-atomic";
 import { StorageError, StorageFullError, StorageIoError, StorageKeyError, StorageUnavailableError } from "../errors.ts";
 import { holds } from "../digest.ts";
 import { retryBudget, whileBusy } from "./busy.ts";
-import { isKey, isStampName, MAX_KEY_SEGMENTS } from "../keys.ts";
+import { isKey, isStampName, MAX_KEY_SEGMENTS, nextStamp } from "../keys.ts";
 import { createGameStore, type AsideCopy, type GameStore, type StorageAdapter, type StoreOptions } from "../store.ts";
 
 /**
@@ -188,7 +188,7 @@ export class FileAdapter implements StorageAdapter {
     const before = await this.readMaybe(file);
     if (!before) return;
     let stamp = at;
-    while (await this.exists(await this.path(key, `.unreadable-${stamp}`))) stamp++;
+    while (await this.exists(await this.path(key, `.unreadable-${stamp}`))) stamp = nextStamp(stamp);
     await this.writeAtomic(`${file}.unreadable-${stamp}`, before);
   }
 
@@ -262,7 +262,12 @@ export class FileAdapter implements StorageAdapter {
         // A link is never a copy: the store never follows one.
         if (!entry.isFile() || !entry.name.startsWith(prefix) || !isStampName(stamp)) continue;
         const at = Number(stamp);
-        const stat = await lstat(join(folder, entry.name)).catch(() => null);
+        // A copy removed since the folder was read is simply gone; any other
+        // failure is the store's to report, never a copy quietly left out.
+        const stat = await lstat(join(folder, entry.name)).catch((error: unknown) => {
+          if (codeOf(error) === "ENOENT") return null;
+          throw error;
+        });
         if (stat?.isFile()) copies.push({ at, size: stat.size });
       }
       return copies;

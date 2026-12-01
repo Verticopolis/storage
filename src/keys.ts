@@ -73,6 +73,14 @@ export function checkStamp(at: unknown): number {
   return at;
 }
 
+/** The stamp after `at`, for a copy whose own stamp another copy holds.
+ *  Throws `StorageKeyError` past the largest stamp, so a search for a free
+ *  one always ends. */
+export function nextStamp(at: number): number {
+  if (at >= Number.MAX_SAFE_INTEGER) throw new StorageKeyError();
+  return at + 1;
+}
+
 /** Throws `StorageTooLargeError` for a value over `MAX_VALUE_BYTES`. */
 export function checkSize(bytes: Uint8Array): Uint8Array {
   if (bytes.byteLength > MAX_VALUE_BYTES) throw new StorageTooLargeError();

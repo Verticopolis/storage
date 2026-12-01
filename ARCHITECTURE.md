@@ -227,9 +227,10 @@ What the store defends against, and what it does not:
   cuts, a scanner holding a file, links planted at or below a store folder,
   and pages of other games reaching another game's folder. A page can still
   fill the disk within the bounds: up to `MAX_ASIDES` copies set aside per
-  key, each up to 64 MiB, across as many keys as it writes. It does not defend against a program running as
-  the same user: that program can read and change the folder directly, or
-  swap a folder for a link between the store's `lstat` and its write (#6).
+  key, each up to 64 MiB, across as many keys as it writes. It does not
+  defend against a program running as the same user: that program can read
+  and change the folder directly, or swap a folder for a link between the
+  store's `lstat` and its write (#6).
   The link checks guard against accidents and planted links, not against a
   local process racing the store.
 - **No secrecy or signing.** Values are kept as they are. The digest only

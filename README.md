@@ -46,7 +46,7 @@ interface GameStore {
   transaction.
 - **A backup.** Each write moves the value it replaces to the key's backup.
   `restoreBackup` puts the backup back after copying the current value aside
-  under a name of its own, which the store never deletes.
+  under a name of its own, which only `pruneAsides` removes.
 - **Copies set aside.** `asides(key)` lists a key's copies (their stamp and
   size, newest first), `readAside(key, at)` reads one, and
   `pruneAsides(key, keepNewest)` removes all but the newest few. Only a prune
@@ -115,14 +115,18 @@ extension), and does not end the way the store's own files do (`.bak`,
 Every rejection is a `StorageError` with a stable `code` and a fixed message
 that never holds a path, a key or the bytes, so it is safe to log:
 
-| Code          | Error                     | When                                              |
-| ------------- | ------------------------- | ------------------------------------------------- |
-| `full`        | `StorageFullError`        | the disk or the browser's quota has no room       |
-| `unavailable` | `StorageUnavailableError` | no IndexedDB, a read-only folder, no shell answer |
-| `key`         | `StorageKeyError`         | a key that breaks the rules, or names a folder    |
-| `too-large`   | `StorageTooLargeError`    | a value over `MAX_VALUE_BYTES`                    |
-| `invalid`     | `StorageInvalidError`     | the `check` refused the bytes                     |
-| `io`          | `StorageIoError`          | anything else                                     |
+| Code          | Error                     | When                                                              |
+| ------------- | ------------------------- | ----------------------------------------------------------------- |
+| `full`        | `StorageFullError`        | no room on the disk or in the quota, or too many copies set aside |
+| `unavailable` | `StorageUnavailableError` | no IndexedDB, a read-only folder, no shell answer                 |
+| `key`         | `StorageKeyError`         | a key that breaks the rules, or names a folder                    |
+| `too-large`   | `StorageTooLargeError`    | a value over `MAX_VALUE_BYTES`                                    |
+| `invalid`     | `StorageInvalidError`     | the `check` refused the bytes                                     |
+| `io`          | `StorageIoError`          | anything else                                                     |
+
+In the shell, `full` also comes when a key already keeps `MAX_ASIDES` copies
+set aside and a write or a restore needs to set one more aside: prune with
+`pruneAsides` and retry.
 
 A game turns the code into words for the player, such as "Saving is off: the
 disk is full."
