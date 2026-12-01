@@ -201,14 +201,56 @@ describe("legacy migration", () => {
     const adapter = new MemoryAdapter();
     const store = memoryStore({}, adapter);
     const old = legacy({ a: "A" });
-    const get = adapter.get.bind(adapter);
-    adapter.get = async (key) => (key === "a" && adapter.current.has("a") ? enc("torn") : get(key));
+    const put = adapter.put.bind(adapter);
+    adapter.put = async (key, bytes, rotate, ifCurrent) =>
+      put(key, key === "a" ? enc("torn") : bytes, rotate, ifCurrent);
     const result = await migrateLegacy(store, old, ALL);
     expect(result).toEqual({ copied: [], removed: [], failed: ["a"], conflicts: [], missing: [] });
     expect(adapter.current.has("a")).toBe(false);
     expect(old.kept.has("a")).toBe(true);
-    adapter.get = get;
+    adapter.put = put;
     expect((await migrateLegacy(store, old, ALL)).copied).toEqual(["a"]);
+    expect(await text(store, "a")).toBe("A");
+  });
+
+  it("never removes a newer value another write left, nor the key's backup, when the read-back differs", async () => {
+    const adapter = new MemoryAdapter();
+    const store = memoryStore({}, adapter);
+    const old = legacy({ a: "A" });
+    const put = adapter.put.bind(adapter);
+    adapter.put = async (key, bytes, rotate, ifCurrent) => {
+      const landed = await put(key, bytes, rotate, ifCurrent);
+      // Another tab's save lands right after the migration's copy.
+      if (key === "a" && new TextDecoder().decode(bytes) === "A") await put("a", enc("newer"), true);
+      return landed;
+    };
+    const result = await migrateLegacy(store, old, ALL);
+    expect(result.failed).toEqual(["a"]);
+    expect(await text(store, "a")).toBe("newer");
+    expect(new TextDecoder().decode((await store.readBackup("a")) as Uint8Array)).toBe("A");
+    expect(old.kept.has("a")).toBe(true);
+    adapter.put = put;
+    // The next start takes what the store holds as newer, as for any key it already holds.
+    expect((await migrateLegacy(store, old, ALL)).copied).toEqual(["a"]);
+    expect(await text(store, "a")).toBe("newer");
+  });
+
+  it("removes a bad copy only while it is still the bytes read back", async () => {
+    const adapter = new MemoryAdapter();
+    const store = memoryStore({}, adapter);
+    const old = legacy({ a: "A" });
+    const put = adapter.put.bind(adapter);
+    adapter.put = async (key, bytes, rotate, ifCurrent) =>
+      put(key, key === "a" ? enc("torn") : bytes, rotate, ifCurrent);
+    const remove = adapter.delete.bind(adapter);
+    adapter.delete = async (key, ifCurrent) => {
+      // A save lands between the read-back and the remove.
+      await put("a", enc("newer"), false);
+      return remove(key, ifCurrent);
+    };
+    expect((await migrateLegacy(store, old, ALL)).failed).toEqual(["a"]);
+    expect(await text(store, "a")).toBe("newer");
+    expect(old.kept.has("a")).toBe(true);
   });
 
   it("writes its marker through the store's check, which must take keys it does not know", async () => {
