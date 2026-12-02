@@ -14,9 +14,8 @@ no engine and no framework.
 | `@verticopolis/storage/node`      | the shell's main process (Node) | files, one folder per game               |
 
 The core entry point also holds the contract (`GameStore`, `StorageAdapter`),
-the key rules, the errors and the legacy migration. MIT licensed. Its one
-runtime dependency is [write-file-atomic](https://github.com/npm/write-file-atomic),
-used by `/node` only.
+the key rules, the errors and the legacy migration. MIT licensed, with no
+runtime dependencies.
 
 ```sh
 npm install @verticopolis/storage

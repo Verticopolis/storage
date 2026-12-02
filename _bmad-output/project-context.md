@@ -19,8 +19,10 @@ rules an LLM needs reminding of. [CLAUDE.md](../CLAUDE.md),
   all API.
 
 ## Durability rules
-- Writes are atomic (write-file-atomic in Node, one strict transaction in
-  IndexedDB). The replaced value becomes the backup.
+- Writes are atomic (`src/node/atomic.ts` in Node, one strict transaction in
+  IndexedDB). The replaced value becomes the backup. Nothing in the package
+  listens for a process signal: adding and removing a listener resets the
+  host's handling, which breaks Electron's graceful quit.
 - Bytes the `check` refuses are never written, never rotated into the
   backup, and never deleted: a refused current value is set aside under
   `.unreadable-<ms>`. A restore copies the current value aside first.
