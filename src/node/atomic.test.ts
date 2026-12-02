@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { tempName, writeAtomic } from "./atomic.ts";
 
 const base = await mkdtemp(join(tmpdir(), "vc-storage-atomic-"));
@@ -40,6 +41,26 @@ describe("writeAtomic", () => {
     await mkdir(join(dir, "a.sav", "inside"), { recursive: true });
     await expect(writeAtomic(join(dir, "a.sav"), new Uint8Array([1]))).rejects.toBeTruthy();
     expect(await readdir(dir)).toEqual(["a.sav"]);
+  });
+
+  it("keeps the write's error when the close after it fails too", async () => {
+    const dir = await folder();
+    const failWith = (code: string) => Object.assign(new Error(code), { code });
+    const fsync = vi
+      .spyOn(fs, "fsync")
+      .mockImplementation(((_fd: number, done: (e: Error) => void) => done(failWith("ENOSPC"))) as typeof fs.fsync);
+    const realClose = fs.close;
+    const close = vi
+      .spyOn(fs, "close")
+      .mockImplementation(((fd: number, done: (e: Error | null) => void) =>
+        realClose(fd, () => done(failWith("EIO")))) as typeof fs.close);
+    try {
+      await expect(writeAtomic(join(dir, "a.sav"), new Uint8Array([1]))).rejects.toMatchObject({ code: "ENOSPC" });
+    } finally {
+      fsync.mockRestore();
+      close.mockRestore();
+    }
+    expect(await readdir(dir)).toEqual([]);
   });
 
   it("names a temporary file the way a store clears", () => {

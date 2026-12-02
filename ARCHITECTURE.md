@@ -101,9 +101,9 @@ Each write is atomic (`atomic.ts`): a temporary file beside the target
 (`<file>.<digits>`, created new), fsync, rename, then a sync of the folder
 where the system allows it. It listens for no process signal: a listener
 added and then removed sends a signal back to Node's default handling, which
-in an Electron main process ends Chromium's own graceful quit on SIGTERM. A rotating write copies the current file to `.bak` the
-same way first, so a crash leaves each file with its old bytes or its new
-ones. Opening a store removes the temporary files a crash left, which is why
+in an Electron main process ends Chromium's own graceful quit on SIGTERM.
+A rotating write copies the current file to `.bak` the same way first, so a
+crash leaves each file with its old bytes or its new ones. Opening a store removes the temporary files a crash left, which is why
 a key may not end in `.<digits>`. The store walks every path with `lstat`
 and refuses a link or a junction at any step below its folder, and opening
 refuses a store folder that is itself a link or a junction (answered as

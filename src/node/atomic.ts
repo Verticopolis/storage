@@ -48,11 +48,16 @@ export async function writeAtomic(file: string, bytes: Uint8Array, name = tempNa
   }
   let renamed = false;
   try {
+    let written = false;
     try {
       await writeAll(fd, bytes);
       await call((done) => fs.fsync(fd, done));
+      written = true;
     } finally {
-      await call((done) => fs.close(fd, done));
+      // A close that fails after a failed write keeps the first error (an
+      // ENOSPC stays an ENOSPC).
+      const closing = call((done) => fs.close(fd, done));
+      await (written ? closing : closing.catch(() => undefined));
     }
     await call((done) => fs.rename(temp, file, done));
     renamed = true;
