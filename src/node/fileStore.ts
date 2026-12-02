@@ -1,8 +1,8 @@
 import { lstat, mkdir, open, readdir, readFile, realpath, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import writeFileAtomic from "write-file-atomic";
 import { StorageError, StorageFullError, StorageIoError, StorageKeyError, StorageUnavailableError } from "../errors.ts";
 import { holds } from "../digest.ts";
+import { writeAtomic } from "./atomic.ts";
 import { retryBudget, whileBusy } from "./busy.ts";
 import { isKey, isStampName, MAX_KEY_SEGMENTS, nextStamp } from "../keys.ts";
 import { createGameStore, type AsideCopy, type GameStore, type StorageAdapter, type StoreOptions } from "../store.ts";
@@ -13,8 +13,8 @@ import { createGameStore, type AsideCopy, type GameStore, type StorageAdapter, t
  * bytes written), its backup sits beside it as `<file>.bak`, and a copy set
  * aside as `<file>.unreadable-<ms>`.
  *
- * Every write goes through write-file-atomic (a temporary file beside the
- * target, fsync, rename), retried on Windows while a scanner holds the file,
+ * Every write is atomic (a temporary file beside the target, fsync, rename,
+ * in `atomic.ts`), retried on Windows while a scanner holds the file,
  * then the folder is synced where the system allows it. A crash at any point
  * leaves each file with its old bytes or its new ones. The store never
  * follows a symbolic link or a junction inside its folder, and never writes
@@ -132,10 +132,9 @@ export class FileAdapter implements StorageAdapter {
     }
   }
 
-  /** write-file-atomic, retried while Windows reports the file busy. */
+  /** An atomic write, retried while Windows reports the file busy. */
   private writeAtomic(file: string, bytes: Uint8Array): Promise<void> {
-    const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    return whileBusy(() => writeFileAtomic(file, data, { fsync: true }), this.busyRetryMs);
+    return whileBusy(() => writeAtomic(file, bytes), this.busyRetryMs);
   }
 
   /** Syncs the folder holding `file`, so a rename survives a power cut. Not
