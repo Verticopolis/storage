@@ -272,6 +272,10 @@ new. The **Change notes** check requires one when a pull request changes what
 the package ships, and refuses a feature pull request that changes the
 version or the changelog's version sections.
 
+While the repository is private, pull requests test on Linux and Windows
+only, so before cutting a release run **Test CI** by hand on `main` from the
+Actions tab, which adds macOS, and cut the release only once it is green.
+
 **Cut release** (`.github/workflows/cut-release.yml`) opens the release PR:
 run it from the Actions tab on `main`. It takes the highest level among the
 change notes, raises `version` with `npm version`, writes the notes into a
