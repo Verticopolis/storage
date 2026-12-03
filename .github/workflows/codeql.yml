@@ -33,6 +33,10 @@ permissions:
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
+    # Code scanning needs the repository to be public (or Advanced Security),
+    # so on a private repository every analysis failed at upload and only
+    # spent Actions minutes. It starts again once the repository is public.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

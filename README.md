@@ -257,7 +257,9 @@ Every store runs one shared contract (`src/tests/contract.ts`): the memory
 store, IndexedDB (through fake-indexeddb), the file store, and the shell
 store talking to a real route. The file store's tests also kill a writing
 child process partway through and check that every file holds its old bytes
-or its new ones. CI runs the unit tests on Linux, Windows and macOS.
+or its new ones. CI runs the unit tests on Linux and Windows for every
+change, and on macOS too when Test CI is run by hand from the Actions tab
+(on every change once the repository is public, where the minutes are free).
 
 ## Releasing
 
