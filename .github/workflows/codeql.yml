@@ -6,9 +6,6 @@ name: CodeQL
 # schedule match what the default setup ran, and every analysis keeps its
 # category (/language:<name>), so existing alerts carry over.
 #
-# - While the repository is private, every Analyze job skips: code scanning
-#   cannot upload there, so each analysis failed and only spent Actions
-#   minutes. Once the repository is public, the rules below apply again.
 # - A push to main always analyzes, so main has an analysis for every commit
 #   and a pull request is compared against it.
 # - Every pull request runs each Analyze job, so the checks always report and
@@ -16,10 +13,6 @@ name: CodeQL
 #   (.github/actions/docs-only lists it), the steps after Scope skip and the
 #   job finishes green without an analysis. A new step here needs the same
 #   `if`.
-# - The weekly scheduled run's payload names no repository, so it cannot
-#   tell a private repository from a public one and always skips. When the
-#   repository goes public, change the job's `if` (or drop it) to bring the
-#   weekly run back.
 on:
   push:
     branches: [main]
@@ -40,9 +33,6 @@ permissions:
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
-    # Only on a public repository (see the header). A scheduled run's payload
-    # has no repository object, so it skips too.
-    if: ${{ github.event.repository && !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
