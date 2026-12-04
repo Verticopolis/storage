@@ -257,9 +257,7 @@ Every store runs one shared contract (`src/tests/contract.ts`): the memory
 store, IndexedDB (through fake-indexeddb), the file store, and the shell
 store talking to a real route. The file store's tests also kill a writing
 child process partway through and check that every file holds its old bytes
-or its new ones. CI runs the unit tests on Linux and Windows for every
-change, and on macOS too when Test CI is run by hand from the Actions tab
-(on every change once the repository is public, where the minutes are free).
+or its new ones. CI runs the unit tests on Linux, Windows and macOS.
 
 ## Releasing
 
@@ -271,10 +269,6 @@ or option, **patch** for a fix, and `none` for a change that ships nothing
 new. The **Change notes** check requires one when a pull request changes what
 the package ships, and refuses a feature pull request that changes the
 version or the changelog's version sections.
-
-While the repository is private, pull requests test on Linux and Windows
-only, so before cutting a release run **Test CI** by hand on `main` from the
-Actions tab, which adds macOS, and cut the release only once it is green.
 
 **Cut release** (`.github/workflows/cut-release.yml`) opens the release PR:
 run it from the Actions tab on `main`. It takes the highest level among the

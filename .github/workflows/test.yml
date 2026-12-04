@@ -18,9 +18,8 @@ permissions:
 
 # The package's checks: install from the lockfile, then typecheck, lint and
 # check the formatting; run the unit tests with coverage on Linux, Windows and
-# macOS (macOS only by hand while the repository is private), since a file
-# store behaves differently on each (locking, reserved names, links and
-# junctions, renames); run the route inside the pinned
+# macOS, since a file store behaves differently on each (locking, reserved
+# names, links and junctions, renames); run the route inside the pinned
 # Electron; and run the IndexedDB store in real Chromium.
 #
 # A pull request that changes only prose (.github/actions/docs-only lists
@@ -66,11 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS minutes bill ten times Linux on a private repository, so
-        # while this one is private macOS runs only when started by hand
-        # (Actions tab, Run workflow). Once the repository is public, the
-        # minutes are free and macOS runs on every event again.
-        os: ${{ fromJSON(github.event.repository.private && github.event_name != 'workflow_dispatch' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
