@@ -284,7 +284,19 @@ publishes the GitHub release with the changelog section, the tarball and its
 checksum, and then publishes that tarball to npm with a provenance
 statement. Only the npm publish waits on the `registry` environment, which
 only the owner approves. npm publishing uses trusted publishing, so no npm
-token is stored anywhere.
+token is stored anywhere. 0.1.0 was published by hand and has no provenance
+statement; every release from 0.1.1 on goes out through this workflow.
+
+## The Verticopolis repositories
+
+| Repository                                                                     | What it holds                                                                        |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| **[Verticopolis/storage](https://github.com/Verticopolis/storage)** (this one) | This package                                                                         |
+| [Verticopolis/engine](https://github.com/Verticopolis/engine)                  | The Rust simulation engine, its WebAssembly package and the conformance lock         |
+| [Verticopolis/components](https://github.com/Verticopolis/components)          | The renderer, windows and menus, and audio a frontend builds on                      |
+| [Verticopolis/web](https://github.com/Verticopolis/web)                        | The web game at [verticopolis.com](https://verticopolis.com) and its player's manual |
+
+The package depends on none of them, and none of them is needed to use it.
 
 ## Contributing
 
