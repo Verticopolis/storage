@@ -1,6 +1,6 @@
 {
   "name": "@verticopolis/storage",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Async, binary-first save storage for games: one store per game, atomic writes with a backup, IndexedDB in a browser and a file store for a desktop shell's main process.",
   "license": "MIT",
   "type": "module",

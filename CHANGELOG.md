@@ -8,6 +8,10 @@ change note under
 [`.changes/`](https://github.com/Verticopolis/storage/blob/main/.changes/README.md),
 and the release PR moves them here.
 
+## 0.1.1 (2026-12-04)
+
+- **patch**: The package is now published from GitHub Actions through npm trusted publishing, with a provenance statement. 0.1.0 went up by hand without one; this release carries no code change.
+
 ## 0.1.0 (2026-12-02)
 
 - **major**: A game can list, read and prune the copies a store sets aside: `asides(key)` lists them (`{ at, size }`, newest first, as the new `AsideCopy` type), `readAside(key, at)` reads one, and `pruneAsides(key, keepNewest)` removes all but the newest few and answers how many it removed. The store still never removes one on its own. `StorageAdapter` gains `listAsides`, `getAside` and `deleteAside`, so an adapter outside the package needs them too.
