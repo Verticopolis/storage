@@ -1,6 +1,7 @@
 name: 🛠️ Task
 description: Internal work for maintainers and agents, such as a chore, a test, build or tooling change, a performance fix, a review follow-up or a backlog row.
 labels: ["task", "needs-triage"]
+type: Task
 body:
   - type: markdown
     attributes:

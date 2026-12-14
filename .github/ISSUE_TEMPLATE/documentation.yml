@@ -1,6 +1,7 @@
 name: 📚 Documentation issue
 description: The README or a doc comment in @verticopolis/storage is wrong, unclear, or missing.
 labels: ["documentation", "needs-triage"]
+type: Task
 body:
   - type: input
     id: location
