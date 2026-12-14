@@ -48,6 +48,41 @@ change to the route, the shell store or the IndexedDB store, also
 Prettier owns the layout, so run `npm run format` first. Fill in every
 heading of the pull request template.
 
+## The actions lock
+
+`.github/workflows/actions.lock` is GitHub's
+[workflow dependency lockfile](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles).
+It pins every action the workflows use, and the actions those actions use,
+to a commit, and Actions runs the locked commit. The workflows name each
+action by its exact release tag (`actions/checkout@v7.0.1`), and the lockfile
+holds the commit. The **Verify the actions lock** check (`actions-lock.yml`)
+fails a pull request when the workflows and the lockfile disagree, or when a
+locked tag has moved upstream.
+
+- **After adding a workflow or changing a `uses:` line,** regenerate the
+  lockfile and commit it with the workflow. Never edit it by hand.
+
+  ```sh
+  gh extension install github/gh-actions-lock   # once
+  gh actions-lock
+  ```
+
+- **Dependabot's monthly `github-actions` update** raises a tag and rewrites
+  the matching lockfile entry in the same pull request.
+- **Read a lockfile diff like a dependency bump.** A changed `commit` is new
+  code that will run. A changed `owner_id` or `repo_id` means the name now
+  points at a different repository: stop and find out why.
+- **A tag that moved upstream** fails the check. Read the action's history
+  first, then run `gh actions-lock --relock`.
+- **Same-repository actions** called as `./.github/actions/<name>` are not
+  locked, which is fine while they use no other action. One that does needs
+  the `$/.github/actions/<name>` form, which runs it at the workflow's own
+  commit so the lockfile covers what it uses
+  (`gh actions-lock --migrate-local-actions` rewrites the calls).
+- **Not covered:** reusable workflows called from another repository (the
+  shared ones in Verticopolis/.github carry their own lockfile there), and
+  container images.
+
 ## The BMAD setup
 
 Every Verticopolis repository carries the same BMAD install (core and bmm

@@ -1,0 +1,27 @@
+name: Actions lock
+
+# Checks .github/workflows/actions.lock, GitHub's workflow dependency
+# lockfile, which pins every action the workflows use to a commit. It fails
+# when a workflow's uses: lines and the lockfile disagree, or when a locked
+# tag has moved upstream. CONTRIBUTING.md, "The actions lock", says how
+# to regenerate the lockfile.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify the actions lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: github/gh-actions-lock@verify/v0.5.1
