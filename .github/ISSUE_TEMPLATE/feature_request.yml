@@ -1,6 +1,7 @@
 name: ✨ Feature request
 description: Suggest a store, an option or an export the package does not have yet.
 labels: ["enhancement", "needs-triage"]
+type: Feature
 body:
   - type: markdown
     attributes:

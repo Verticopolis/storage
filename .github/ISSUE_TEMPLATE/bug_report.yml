@@ -1,6 +1,7 @@
 name: 🐛 Bug report
 description: A store in @verticopolis/storage loses, changes or refuses a value it should keep, or crashes.
 labels: ["bug", "needs-triage"]
+type: Bug
 body:
   - type: markdown
     attributes:
