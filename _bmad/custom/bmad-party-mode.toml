@@ -254,7 +254,7 @@ memory = false  # each review stands on its own, as in the base
 [[workflow.party_groups]]
 id = "cross-cutting-review"
 name = "Cross-Cutting Plan Review"
-scene = "The panel the project's review rules require for any plan spanning two or more areas (privacy, saves, the renderer, the engine and adapter contract, and the rest CLAUDE.md names). Product, architecture, UX, game, security, implementation and adversarial voices all present. The product promises are binding: nothing inside the sim is ever gated, no ads today (the owner decides on ads, and nothing promises never), frontends may differ but simulations may not. Pull in the specialists or the player panel when the topic needs them."
+scene = "The panel the project's review rules require for any plan spanning two or more areas (privacy, saves, the renderer, the engine and adapter contract, and the rest CLAUDE.md names). Product, architecture, UX, game, security, implementation and adversarial voices all present. The product promises are binding: nothing inside the sim is ever gated, no ads today (the owner decides on ads and makes no promise about the future), frontends may differ but simulations may not. Pull in the specialists or the player panel when the topic needs them."
 members = ["bmad-agent-pm", "bmad-agent-architect", "gds-agent-game-architect", "bmad-agent-ux-designer", "gds-agent-game-designer", "sec-hawk", "privacy", "data-scientist", "bmad-agent-dev", "gds-agent-game-dev", "adversary", "edge-hunter"]
 memory = true
 
