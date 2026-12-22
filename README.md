@@ -48,8 +48,10 @@ interface GameStore {
   `restoreBackup` puts the backup back after copying the current value aside
   under a name of its own, which only `pruneAsides` removes. `backupKeys`
   lists the keys that hold a backup, so a game can find a key whose value was
-  lost (a crash, a cleaner, a sync folder) while its backup stayed: it is in
-  `backupKeys` and not in `keys`, and `restoreBackup` brings it back.
+  lost (to antivirus, a cleaner or a sync folder) while its backup stayed: it
+  is in `backupKeys` and not in `keys`, and `restoreBackup` brings it back. A
+  store that cannot list backups (an adapter without `listBackups`, or a page
+  whose shell runs an older route) rejects with `StorageUnavailableError`.
 - **Copies set aside.** `asides(key)` lists a key's copies (their stamp and
   size, newest first), `readAside(key, at)` reads one, and
   `pruneAsides(key, keepNewest)` removes all but the newest few. Only a prune
