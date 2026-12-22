@@ -18,6 +18,7 @@ import type { StorageErrorCode } from "./errors.ts";
  * | GET    aside/<key>?at=<ms>           | getAside  | 200 bytes, or 404            |
  * | DELETE aside/<key>?at=<ms>           | deleteAside | 204                        |
  * | GET    keys                          | list      | 200 JSON array of keys       |
+ * | GET    backups                       | listBackups | 200 JSON array of keys     |
  *
  * `if` makes a write, a remove or a restore conditional (`StorageAdapter.put`,
  * `delete` and `restore`): `c` is the current value's digest or `none`, `d`

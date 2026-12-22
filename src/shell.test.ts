@@ -50,6 +50,22 @@ function routeAnswer(status: number, body?: unknown, bytes?: Uint8Array): Respon
 const answering = (status: number, body?: unknown) => vi.fn(async () => routeAnswer(status, body));
 
 describe("shell store", () => {
+  it("says an older route that reads backups as a key it refuses is unavailable", async () => {
+    const urls: string[] = [];
+    const older = vi.fn(async (url: RequestInfo | URL) => {
+      urls.push(String(url));
+      return routeAnswer(400, { code: "key" });
+    });
+    await expect(openShellStore({ origin: "app://g", fetch: older }).backupKeys()).rejects.toBeInstanceOf(
+      StorageUnavailableError,
+    );
+    expect(urls).toEqual([expect.stringMatching(/\/backups$/)]);
+    // Other refusals keep their own error.
+    await expect(
+      openShellStore({ origin: "app://g", fetch: answering(507, { code: "full" }) }).backupKeys(),
+    ).rejects.toBeInstanceOf(StorageFullError);
+  });
+
   it("rejects with StorageUnavailableError when the shell does not answer", async () => {
     const store = openShellStore({
       origin: "app://game",

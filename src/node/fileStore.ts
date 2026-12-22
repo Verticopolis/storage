@@ -294,6 +294,17 @@ export class FileAdapter implements StorageAdapter {
     });
   }
 
+  listBackups() {
+    return this.guard(async () => {
+      const keys: string[] = [];
+      await this.walk(this.root, "", 1, (name) => {
+        const key = name.slice(0, -".bak".length);
+        if (name.endsWith(".bak") && isKey(key)) keys.push(key);
+      });
+      return keys;
+    });
+  }
+
   /** Calls `visit` with the key-shaped name of every file under `dir`, at
    *  most `MAX_KEY_SEGMENTS` deep, never through a link. */
   private async walk(dir: string, prefix: string, depth: number, visit: (name: string) => void): Promise<void> {

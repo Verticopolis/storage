@@ -59,6 +59,12 @@ export interface GameStore {
   pruneAsides(key: string, keepNewest: number): Promise<number>;
   /** The keys that hold a value, sorted, optionally only those starting with `prefix`. */
   keys(prefix?: string): Promise<string[]>;
+  /** The keys that hold a backup, sorted, optionally only those starting with
+   *  `prefix`. A key can be in it and not in `keys`: its value was lost (a
+   *  crash, a cleaner, a sync folder) while its backup stayed, and
+   *  `restoreBackup` brings it back. Rejects with `StorageUnavailableError`
+   *  on a store whose adapter cannot list backups (`StorageAdapter.listBackups`). */
+  backupKeys(prefix?: string): Promise<string[]>;
   /** Settles once every call made before it has settled. It never rejects
    *  because one of them failed: each call's own promise says whether it
    *  landed, so a resolved flush means the queue is through, not that every
@@ -139,6 +145,9 @@ export interface StorageAdapter {
   deleteAside(key: string, at: number): Promise<void>;
   /** Every key holding a value, in any order. */
   list(): Promise<string[]>;
+  /** Every key holding a backup, in any order. Optional, so an adapter from
+   *  before it still works; `GameStore.backupKeys` rejects without it. */
+  listBackups?(): Promise<string[]>;
   /** Lets go of anything the adapter holds open. Optional. */
   close?(): Promise<void>;
 }
@@ -275,6 +284,13 @@ export function createGameStore(adapter: StorageAdapter, options: StoreOptions =
     keys: async (prefix = "") => {
       checkPrefix(prefix);
       return queued(null, async () => (await adapter.list()).filter((key) => key.startsWith(prefix)).sort());
+    },
+    backupKeys: async (prefix = "") => {
+      checkPrefix(prefix);
+      return queued(null, async () => {
+        if (!adapter.listBackups) throw new StorageUnavailableError();
+        return (await adapter.listBackups()).filter((key) => key.startsWith(prefix)).sort();
+      });
     },
     flush: () => queued(null, async () => undefined),
     close: () => {

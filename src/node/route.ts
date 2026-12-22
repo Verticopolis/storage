@@ -140,10 +140,10 @@ export function storageRoute(options: StorageRouteOptions): StorageRoute {
 
   async function answer(request: Request, host: string, rest: string, search: URLSearchParams): Promise<Response> {
     const method = request.method;
-    if (rest === "keys") {
+    if (rest === "keys" || rest === "backups") {
       if (method !== "GET" || [...search.keys()].length > 0) return refuse("key");
       const adapter = await adapterFor(host);
-      return Response.json((await adapter.list()).sort());
+      return Response.json((await (rest === "keys" ? adapter.list() : adapter.listBackups())).sort());
     }
     const slash = rest.indexOf("/");
     const operation = rest.slice(0, slash);

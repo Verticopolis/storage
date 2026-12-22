@@ -1,4 +1,4 @@
-import { errorFor, StorageError, StorageIoError, StorageUnavailableError } from "./errors.ts";
+import { errorFor, StorageError, StorageIoError, StorageKeyError, StorageUnavailableError } from "./errors.ts";
 import { ANSWER_HEADER, BYTES_TYPE, CLOSE_HOOK, REQUEST_HEADER, ROUTE_PREFIX } from "./protocol.ts";
 import { isStamp } from "./keys.ts";
 import { createGameStore, type AsideCopy, type GameStore, type StorageAdapter, type StoreOptions } from "./store.ts";
@@ -124,8 +124,20 @@ class ShellAdapter implements StorageAdapter {
     await this.send(`aside/${key}?at=${at}`, [204], { method: "DELETE" });
   }
 
-  async list(): Promise<string[]> {
-    const response = await this.send("keys", [200]);
+  list(): Promise<string[]> {
+    return this.keyList("keys");
+  }
+
+  /** An older route reads `backups` as a key it refuses; this page then
+   *  has no way to list backups, so it says the store is unavailable. */
+  listBackups(): Promise<string[]> {
+    return this.keyList("backups").catch((error: unknown) => {
+      throw error instanceof StorageKeyError ? new StorageUnavailableError() : error;
+    });
+  }
+
+  private async keyList(path: "keys" | "backups"): Promise<string[]> {
+    const response = await this.send(path, [200]);
     const keys: unknown = await response.json().catch(() => null);
     if (!Array.isArray(keys) || !keys.every((k) => typeof k === "string")) throw new StorageIoError();
     return keys;
