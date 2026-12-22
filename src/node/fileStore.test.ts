@@ -77,6 +77,24 @@ describe("file store", () => {
     expect(await store.keys()).toEqual(["a/b/c", "desktop.ini"]);
   });
 
+  it("lists a key whose file is gone but whose backup stayed, and brings it back", async () => {
+    const dir = folder();
+    const store = await createFileStore(dir);
+    await store.write("towers/d1", bytes(1));
+    await store.write("towers/d1", bytes(2));
+    const { unlink } = await import("node:fs/promises");
+    await unlink(join(dir, "towers", "d1"));
+    await writeFile(join(dir, "towers", "Upper.bak"), "x");
+    await writeFile(join(dir, "towers", "d2.bak.7"), "x");
+    await mkdir(join(dir, "towers", "d3.bak"));
+    if (!isWindows) await symlink(join(dir, "towers", "d1.bak"), join(dir, "towers", "linked.bak"));
+    expect(await store.keys("towers/")).toEqual([]);
+    expect(await store.backupKeys("towers/")).toEqual(["towers/d1"]);
+    expect(await store.restoreBackup("towers/d1")).toBe(true);
+    expect(await store.read("towers/d1")).toEqual(bytes(1));
+    expect(await store.keys("towers/")).toEqual(["towers/d1"]);
+  });
+
   it("refuses a key whose folder is a file, or whose file is a folder", async () => {
     const dir = folder();
     const store = await createFileStore(dir);

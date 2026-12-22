@@ -61,6 +61,22 @@ describe("storage route", () => {
     }
   });
 
+  it("lists the keys holding a backup, sorted, apart from the keys holding a value", async () => {
+    await put("listed/b", new Uint8Array([1]));
+    await put("listed/b", new Uint8Array([2]));
+    await put("listed/a", new Uint8Array([1]));
+    await put("listed/a", new Uint8Array([2]));
+    await put("listed/c", new Uint8Array([1]));
+    const answer = await send("backups");
+    expect(answer?.status).toBe(200);
+    expect(((await answer?.json()) as string[]).filter((k) => k.startsWith("listed/"))).toEqual([
+      "listed/a",
+      "listed/b",
+    ]);
+    const stranger = await send("backups", { origin: "app://stranger" }, "stranger");
+    expect(stranger?.status).toBe(503);
+  });
+
   it("round-trips bytes, and answers 404 for a missing value", async () => {
     expect((await put("slot", new Uint8Array([0, 1, 255])))?.status).toBe(204);
     const got = await send("value/slot", { origin: null });
@@ -125,6 +141,7 @@ describe("storage route", () => {
   it("refuses every request without the request header, a read included", async () => {
     await put("kept", new Uint8Array([1]));
     expect((await send("keys", { bare: true }))?.status).toBe(403);
+    expect((await send("backups", { bare: true }))?.status).toBe(403);
     expect((await send("value/kept", { bare: true, origin: null }))?.status).toBe(403);
     expect((await send("restore/kept?at=1", { method: "POST", bare: true }))?.status).toBe(403);
     expect((await send("value/kept", { method: "DELETE", bare: true }))?.status).toBe(403);
@@ -141,6 +158,7 @@ describe("storage route", () => {
     expect((await send("keys", { origin: "app://other" }))?.status).toBe(403);
     expect((await send("keys", { origin: "https://evil.example" }))?.status).toBe(403);
     expect((await send("keys", { origin: "null" }))?.status).toBe(403);
+    expect((await send("backups", { origin: "app://other" }))?.status).toBe(403);
     expect((await put("slot", new Uint8Array([9]), { origin: "app://other" }))?.status).toBe(403);
   });
 
@@ -214,6 +232,8 @@ describe("storage route", () => {
     expect((await send("value/slot?if=none&x=1", { method: "DELETE" }))?.status).toBe(400);
     expect((await send("keys", { method: "POST" }))?.status).toBe(400);
     expect((await send("keys?x=1"))?.status).toBe(400);
+    expect((await send("backups", { method: "POST" }))?.status).toBe(400);
+    expect((await send("backups?x=1"))?.status).toBe(400);
     expect((await send("value/slot?x=1"))?.status).toBe(400);
     expect((await send("aside/slot", { method: "POST" }))?.status).toBe(400);
     expect((await send("aside/slot?at=1&at=2", { method: "POST" }))?.status).toBe(400);

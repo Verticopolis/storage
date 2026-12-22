@@ -195,6 +195,22 @@ export function storeContract(label: string, open: OpenStore): void {
       expect(await store.keys("nothing/")).toEqual([]);
     });
 
+    it("lists the keys holding a backup, sorted, by prefix, without copies set aside", async () => {
+      const store = await open(fresh());
+      for (const key of ["towers/b", "towers/a", "other", "towers/a", "towers/b", "progress.json"]) {
+        await store.write(key, bytes(1, key.length));
+      }
+      await store.write("towers/b", bytes(3));
+      await store.write("once", bytes(1));
+      await store.restoreBackup("towers/a");
+      expect(await store.backupKeys()).toEqual(["towers/a", "towers/b"]);
+      expect(await store.backupKeys("towers/b")).toEqual(["towers/b"]);
+      expect(await store.backupKeys("nothing/")).toEqual([]);
+      await store.remove("towers/a");
+      expect(await store.backupKeys()).toEqual(["towers/b"]);
+      await expect(store.backupKeys("A")).rejects.toBeInstanceOf(StorageKeyError);
+    });
+
     it("keeps each store's values to itself", async () => {
       const one = await open(fresh());
       const two = await open(fresh());

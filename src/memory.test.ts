@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { StorageIoError } from "./errors.ts";
+import { StorageIoError, StorageUnavailableError } from "./errors.ts";
 import { MemoryAdapter, memoryStore } from "./memory.ts";
 import type { StoreOptions } from "./store.ts";
 import { storeContract } from "./tests/contract.ts";
@@ -12,6 +12,15 @@ storeContract("memory", async (name: string, options?: StoreOptions) => {
 });
 
 describe("memory store", () => {
+  it("rejects backupKeys as unavailable on an adapter that cannot list backups, and keeps going", async () => {
+    const adapter = new MemoryAdapter();
+    const older = Object.assign(Object.create(adapter) as MemoryAdapter, { listBackups: undefined });
+    const store = memoryStore({}, older);
+    await store.write("slot", new Uint8Array([1]));
+    await expect(store.backupKeys()).rejects.toBeInstanceOf(StorageUnavailableError);
+    expect(await store.keys()).toEqual(["slot"]);
+  });
+
   it("sets a corrupt value aside under its stamp before replacing it", async () => {
     const adapter = new MemoryAdapter();
     await memoryStore({}, adapter).write("slot", new Uint8Array([0]));

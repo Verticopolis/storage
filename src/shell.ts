@@ -124,8 +124,16 @@ class ShellAdapter implements StorageAdapter {
     await this.send(`aside/${key}?at=${at}`, [204], { method: "DELETE" });
   }
 
-  async list(): Promise<string[]> {
-    const response = await this.send("keys", [200]);
+  list(): Promise<string[]> {
+    return this.keyList("keys");
+  }
+
+  listBackups(): Promise<string[]> {
+    return this.keyList("backups");
+  }
+
+  private async keyList(path: "keys" | "backups"): Promise<string[]> {
+    const response = await this.send(path, [200]);
     const keys: unknown = await response.json().catch(() => null);
     if (!Array.isArray(keys) || !keys.every((k) => typeof k === "string")) throw new StorageIoError();
     return keys;

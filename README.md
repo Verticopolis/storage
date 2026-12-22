@@ -34,6 +34,7 @@ interface GameStore {
   readAside(key: string, at: number): Promise<Uint8Array | null>;
   pruneAsides(key: string, keepNewest: number): Promise<number>;
   keys(prefix?: string): Promise<string[]>; // sorted
+  backupKeys(prefix?: string): Promise<string[]>; // sorted
   flush(): Promise<void>; // settles after every earlier call, landed or not
   close(): Promise<void>; // the same, then refuses the rest
 }
@@ -45,7 +46,10 @@ interface GameStore {
   transaction.
 - **A backup.** Each write moves the value it replaces to the key's backup.
   `restoreBackup` puts the backup back after copying the current value aside
-  under a name of its own, which only `pruneAsides` removes.
+  under a name of its own, which only `pruneAsides` removes. `backupKeys`
+  lists the keys that hold a backup, so a game can find a key whose value was
+  lost (a crash, a cleaner, a sync folder) while its backup stayed: it is in
+  `backupKeys` and not in `keys`, and `restoreBackup` brings it back.
 - **Copies set aside.** `asides(key)` lists a key's copies (their stamp and
   size, newest first), `readAside(key, at)` reads one, and
   `pruneAsides(key, keepNewest)` removes all but the newest few. Only a prune

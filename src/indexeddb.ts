@@ -195,6 +195,15 @@ class IndexedDbAdapter implements StorageAdapter {
     });
   }
 
+  listBackups(): Promise<string[]> {
+    return this.tx("readonly", async (s) => {
+      // Every backup's key sorts between "bak:" and "bak;".
+      const range = IDBKeyRange.bound(BACKUP, "bak;", false, true);
+      const keys = await done(s.getAllKeys(range));
+      return keys.map((k) => String(k).slice(BACKUP.length));
+    });
+  }
+
   async close(): Promise<void> {
     this.db.close();
   }

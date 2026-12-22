@@ -76,6 +76,10 @@ export class MemoryAdapter implements StorageAdapter {
   async list(): Promise<string[]> {
     return [...this.current.keys()];
   }
+
+  async listBackups(): Promise<string[]> {
+    return [...this.backups.keys()];
+  }
 }
 
 /** A `GameStore` kept in memory. */
