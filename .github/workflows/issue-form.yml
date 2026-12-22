@@ -4,8 +4,8 @@ name: Issue form
 # (.github/ISSUE_TEMPLATE/). An issue that does not gets the needs-form label,
 # and loses it once the body or labels are fixed. Issues filed before
 # forms-since (when this repository's forms went up; the ones moved here from
-# Verticopolis/web keep their old dates) are left alone. The check is shared by
-# every Verticopolis repository and lives in Verticopolis/.github
+# gumlark/verticopolis-web keep their old dates) are left alone. The check is shared by
+# every Verticopolis repository and lives in gumlark/.github
 # (.github/workflows/issue-form.yml and checks/issueForms.ts).
 on:
   issues:
@@ -21,6 +21,6 @@ permissions:
 
 jobs:
   form:
-    uses: Verticopolis/.github/.github/workflows/issue-form.yml@main
+    uses: gumlark/.github/.github/workflows/issue-form.yml@main
     with:
       forms-since: "2026-11-19T19:00:00Z"

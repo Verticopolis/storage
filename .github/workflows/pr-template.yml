@@ -2,7 +2,7 @@ name: PR template
 
 # A pull request description keeps the sections of
 # .github/PULL_REQUEST_TEMPLATE.md. The check and its rules are shared by every
-# Verticopolis repository and live in Verticopolis/.github
+# Verticopolis repository and live in gumlark/.github
 # (.github/workflows/pr-template.yml and checks/prTemplate.ts). Editing the
 # description runs it again, so fixing the body turns the check green without
 # a push.
@@ -20,4 +20,4 @@ permissions:
 
 jobs:
   description:
-    uses: Verticopolis/.github/.github/workflows/pr-template.yml@main
+    uses: gumlark/.github/.github/workflows/pr-template.yml@main

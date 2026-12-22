@@ -2,7 +2,7 @@ name: Cut release
 
 # Opens the storage package's release PR (README "Releasing") without anyone
 # raising the version by hand, the way the game's Cut release does in
-# Verticopolis/web. Run it from the Actions tab (Run workflow) on main: it
+# gumlark/verticopolis-web. Run it from the Actions tab (Run workflow) on main: it
 # runs scripts/cut-release.ts, which picks the version from the levels of the
 # change notes in .changes/ (the highest of major, minor and patch; while the
 # package is 0.x a major note raises the minor version), raises package.json

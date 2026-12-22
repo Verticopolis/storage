@@ -75,8 +75,8 @@ locked tag has moved upstream.
 - **A tag that moved upstream** fails the check. Read the action's history
   first, then run `gh actions-lock --relock`.
 - **A new third-party action needs the organization's OK first.** Workflows
-  in the Verticopolis organization may use actions from GitHub (`actions/*`,
-  `github/*`), from Verticopolis itself, and an allow-list in the
+  in the gumlark organization may use actions from GitHub (`actions/*`,
+  `github/*`), from gumlark itself, and an allow-list in the
   organization's Actions settings (now `Swatinem/rust-cache`,
   `taiki-e/install-action` and `rust-lang/crates-io-auth-action`). A run that
   calls any other action fails to start. Ask the owner to add it before the
@@ -88,7 +88,7 @@ locked tag has moved upstream.
   commit so the lockfile covers what it uses
   (`gh actions-lock --migrate-local-actions` rewrites the calls).
 - **Not covered:** reusable workflows called from another repository (the
-  shared ones in Verticopolis/.github carry their own lockfile there), and
+  shared ones in gumlark/.github carry their own lockfile there), and
   container images.
 
 ## The BMAD setup
@@ -103,7 +103,7 @@ one repository to the next.
   `_bmad/custom/`, or a BMAD upgrade ships to every repository on the same
   day, as one pull request per repository, each linking the others.
 - Before such a pull request opens, compare the install with
-  Verticopolis/web's from checkouts side by side. The only differences should
+  gumlark/verticopolis-web's from checkouts side by side. The only differences should
   be the ones the change explains:
 
   ```sh
@@ -114,5 +114,5 @@ one repository to the next.
 - A need of this repository alone goes in `_bmad/custom/<skill>.toml`, never
   into the installer-managed files.
 - The hot-path checklist stays one page,
-  `docs/performance/hot-path-review.md` in Verticopolis/web; the review
+  `docs/performance/hot-path-review.md` in gumlark/verticopolis-web; the review
   overrides here read it from there.

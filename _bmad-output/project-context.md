@@ -1,7 +1,7 @@
 # Project Context: Verticopolis storage (AI agent rules)
 
 Foundational context every BMAD agent (bmm / cis / gds) must carry when
-working in Verticopolis/storage. Concise on purpose: only the non-obvious
+working in gumlark/verticopolis-storage. Concise on purpose: only the non-obvious
 rules an LLM needs reminding of. [CLAUDE.md](../CLAUDE.md),
 [README.md](../README.md), [ARCHITECTURE.md](../ARCHITECTURE.md) and
 [CONTRIBUTING.md](../CONTRIBUTING.md) hold the full rules.

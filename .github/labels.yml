@@ -1,6 +1,6 @@
-# The labels of Verticopolis/components, applied by the Sync labels workflow
+# The labels of gumlark/verticopolis-components, applied by the Sync labels workflow
 # (.github/workflows/labels.yml, which calls the shared one in
-# Verticopolis/.github) on a push to main that changes this file, daily, and
+# gumlark/.github) on a push to main that changes this file, daily, and
 # by hand. It creates or updates these and never deletes a label. Keep each
 # entry's shape: `name`, then a quoted six-digit `color`, then `description`.
 # Colors are quoted so a YAML reader cannot turn a value like 5319e7 into a
