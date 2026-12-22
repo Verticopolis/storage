@@ -2,7 +2,7 @@ name: Sync labels
 
 # Create or update this repository's labels from .github/labels.yml. It never
 # deletes a label that isn't listed. The sync is shared by every Verticopolis
-# repository and lives in Verticopolis/.github
+# repository and lives in gumlark/.github
 # (.github/workflows/sync-labels.yml and checks/labelList.ts).
 on:
   push:
@@ -24,4 +24,4 @@ permissions:
 
 jobs:
   sync:
-    uses: Verticopolis/.github/.github/workflows/sync-labels.yml@main
+    uses: gumlark/.github/.github/workflows/sync-labels.yml@main

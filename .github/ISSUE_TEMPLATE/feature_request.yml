@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        New gameplay (rooms, rules, modes) belongs on [Verticopolis/engine](https://github.com/Verticopolis/engine/issues/new/choose) or, for ideas about the game as a whole, [Verticopolis/web](https://github.com/Verticopolis/web/issues/new/choose). This form is for what a frontend builds with.
+        New gameplay (rooms, rules, modes) belongs on [gumlark/verticopolis-engine](https://github.com/gumlark/verticopolis-engine/issues/new/choose) or, for ideas about the game as a whole, [gumlark/verticopolis-web](https://github.com/gumlark/verticopolis-web/issues/new/choose). This form is for what a frontend builds with.
   - type: textarea
     id: problem
     attributes:

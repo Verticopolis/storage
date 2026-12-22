@@ -22,7 +22,7 @@ change here; its correctness is save durability and the shell's security
 boundary. The queue, the stores and the route are hot paths (every autosave
 goes through them) and also get the hot-path checklist
 (`docs/performance/hot-path-review.md`), which stays one page in
-[Verticopolis/web](https://github.com/Verticopolis/web); the review
+[gumlark/verticopolis-web](https://github.com/gumlark/verticopolis-web); the review
 overrides read it from there. Keeping the install in step with the other
 repositories is in CONTRIBUTING.md, "The BMAD setup".
 

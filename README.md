@@ -295,12 +295,12 @@ statement; every release from 0.1.1 on goes out through this workflow.
 
 ## The Verticopolis repositories
 
-| Repository                                                                     | What it holds                                                                        |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| **[Verticopolis/storage](https://github.com/Verticopolis/storage)** (this one) | This package                                                                         |
-| [Verticopolis/engine](https://github.com/Verticopolis/engine)                  | The Rust simulation engine, its WebAssembly package and the conformance lock         |
-| [Verticopolis/components](https://github.com/Verticopolis/components)          | The renderer, windows and menus, and audio a frontend builds on                      |
-| [Verticopolis/web](https://github.com/Verticopolis/web)                        | The web game at [verticopolis.com](https://verticopolis.com) and its player's manual |
+| Repository                                                                                     | What it holds                                                                        |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| **[gumlark/verticopolis-storage](https://github.com/gumlark/verticopolis-storage)** (this one) | This package                                                                         |
+| [gumlark/verticopolis-engine](https://github.com/gumlark/verticopolis-engine)                  | The Rust simulation engine, its WebAssembly package and the conformance lock         |
+| [gumlark/verticopolis-components](https://github.com/gumlark/verticopolis-components)          | The renderer, windows and menus, and audio a frontend builds on                      |
+| [gumlark/verticopolis-web](https://github.com/gumlark/verticopolis-web)                        | The web game at [verticopolis.com](https://verticopolis.com) and its player's manual |
 
 The package depends on none of them, and none of them is needed to use it.
 
