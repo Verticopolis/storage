@@ -8,6 +8,11 @@ change note under
 [`.changes/`](https://github.com/Verticopolis/storage/blob/main/.changes/README.md),
 and the release PR moves them here.
 
+## 0.2.1 (2026-12-23)
+
+- **patch**: `package.json` names the repository at its new address,
+  gumlark/verticopolis-storage.
+
 ## 0.2.0 (2026-12-22)
 
 - **minor**: `GameStore.backupKeys(prefix?)` lists the keys that hold a backup, sorted,
